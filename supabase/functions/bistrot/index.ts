@@ -167,10 +167,11 @@ async function getCharacter(region: string, slug: string) {
   const hit = charCache.get(key);
   if (hit && Date.now() - hit.at < 2 * 60e3) return hit.data;
   const base = `/profile/wow/character/${encodeURIComponent(slug)}`;
-  const [p, eq, sp] = await Promise.all([
+  const [p, eq, sp, rep] = await Promise.all([
     bnet(region, base),
     bnet(region, `${base}/equipment`),
     bnet(region, `${base}/specializations`, true),
+    bnet(region, `${base}/reputations`, true),
   ]);
   const equipped = (eq?.equipped_items || []).map((it: any) => ({
     slot: it.slot?.type,
@@ -180,7 +181,33 @@ async function getCharacter(region: string, slug: string) {
     quality: it.quality?.type,
     ilvl: it.level?.value ?? null,
     enchants: (it.enchantments || []).map((e: any) => e.display_string).filter(Boolean),
+    enchantments: (it.enchantments || []).map((e: any) => ({
+      id: e.enchantment_id ?? null,
+      text: e.display_string ?? null,
+      slot: e.enchantment_slot?.type ?? null,
+      sourceItem: e.source_item?.id ?? null,
+    })),
   }));
+  const reputations = (rep?.reputations || []).map((r: any) => ({
+    id: r.faction?.id, name: r.faction?.name,
+    standing: r.standing?.name ?? null, tier: r.standing?.tier ?? null,
+    value: r.standing?.value ?? null, max: r.standing?.max ?? null, raw: r.standing?.raw ?? null,
+  }));
+  // Talenti scelti (se Blizzard li fornisce), per albero.
+  const talents: { tree: string; spellId: number | null; name: string; rank: number | null }[] = [];
+  for (const g of sp?.specialization_groups || []) {
+    if (g.is_active === false) continue;
+    for (const s of g.specializations || []) {
+      for (const t of s.talents || []) {
+        talents.push({
+          tree: s.specialization_name,
+          spellId: t.spell_tooltip?.spell?.id ?? null,
+          name: t.spell_tooltip?.spell?.name ?? t.talent?.name ?? "",
+          rank: t.talent_rank ?? null,
+        });
+      }
+    }
+  }
   // Talenti stile Classic: punti spesi per albero, per indovinare la specializzazione.
   const trees: { name: string; points: number }[] = [];
   for (const g of sp?.specialization_groups || []) {
@@ -192,7 +219,7 @@ async function getCharacter(region: string, slug: string) {
     name: p.name, surname: p.surname ?? null, level: p.level,
     class: p.character_class?.name ?? null, race: p.race?.name ?? null,
     faction: p.faction?.type ?? null, activeSpec: p.active_spec?.name ?? null,
-    trees, equipped,
+    trees, talents, reputations, equipped,
   };
   charCache.set(key, { at: Date.now(), data });
   return data;
@@ -254,6 +281,17 @@ Deno.serve(async (req) => {
       const path = (u.searchParams.get("path") || "").toLowerCase();
       if (!PATH_RE.test(path)) throw new HttpError(400, "Percorso guida non valido");
       return json(await getBis(path), 200, 300);
+    }
+
+    // Dati grezzi Battle.net (solo lettura, profili pubblici): utile per capire i formati.
+    if (action === "raw") {
+      const region = (u.searchParams.get("region") || "eu").toLowerCase();
+      const slug = (u.searchParams.get("slug") || "").toLowerCase();
+      const part = u.searchParams.get("part") || "";
+      if (!["eu", "us", "kr", "tw"].includes(region)) throw new HttpError(400, "Regione non valida");
+      if (!/^[\p{L}'-]{2,40}$/u.test(slug)) throw new HttpError(400, "Nome personaggio non valido");
+      if (!["", "equipment", "specializations", "reputations", "professions"].includes(part)) throw new HttpError(400, "Parte non valida");
+      return json(await bnet(region, `/profile/wow/character/${encodeURIComponent(slug)}${part ? `/${part}` : ""}`));
     }
 
     if (action === "character") {
