@@ -1,5 +1,5 @@
 // BiStrot - service worker minimo: tiene in cache l'interfaccia, i dati arrivano sempre freschi.
-const CACHE = "bistrot-v3";
+const CACHE = "bistrot-v4";
 const SHELL = ["./", "index.html", "style.css", "app.js", "icon.svg", "manifest.webmanifest"];
 
 self.addEventListener("install", (e) => {

@@ -24,8 +24,16 @@
         <h1>BiStrot</h1>
         <p class="tagline">Il menù BiS del tuo personaggio · WoW Forever</p>
       </div>
+      <button id="openUpdater" class="ghost" type="button">Aggiorna i BiS</button>
     </div>
+    <p id="freshness" class="freshness"></p>
   </header>
+
+  <dialog id="updater">
+    <form method="dialog" class="close"><button aria-label="Chiudi">✕</button></form>
+    <h2>Aggiorna i BiS da Wowhead</h2>
+    <div id="updBody"></div>
+  </dialog>
 
   <main>
     <section class="card order">

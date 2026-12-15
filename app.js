@@ -446,3 +446,98 @@ if (q.get("c")) {
 }
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+
+// ---------------- aggiornamento BiS (estensione BiStrot Helper) ----------------
+const EXT_ID = "kammldiiglcgahaeedpblnmocgjbcbpi";
+const ZIP_URL = "bistrot-helper.zip";
+
+function extSend(msg) {
+  return new Promise((resolve) => {
+    try {
+      if (!window.chrome?.runtime?.sendMessage) return resolve(null);
+      chrome.runtime.sendMessage(EXT_ID, msg, (r) => resolve(chrome.runtime.lastError ? null : r));
+    } catch (_) { resolve(null); }
+  });
+}
+
+const isDesktopChromium = () => !!window.chrome && !/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+
+async function showFreshness() {
+  try {
+    if (!state.guides.length) state.guides = await api({ action: "guides" });
+    const last = Math.max(...state.guides.map((g) => +new Date(g.updated_at)));
+    const days = Math.floor((Date.now() - last) / 864e5);
+    const when = new Date(last).toLocaleDateString("it-IT", { day: "numeric", month: "long", year: "numeric" });
+    const el = $("#freshness");
+    el.textContent = `BiS letti da Wowhead il ${when}${days >= 7 ? ` · sono passati ${days} giorni, conviene aggiornarli` : ""}`;
+    el.classList.toggle("stale", days >= 7);
+  } catch (_) { /* nessuna informazione */ }
+}
+
+function installSteps() {
+  return `
+    <p>L'aggiornamento lo fa la piccola estensione <b>BiStrot Helper</b>: legge le guide di Wowhead dal tuo browser
+      (Wowhead non risponde ai server) e le salva su BiStrot. Si installa una volta sola, su Chrome, Edge o Brave da PC.</p>
+    <ol>
+      <li><a class="btn-link" href="${ZIP_URL}" download>Scarica BiStrot Helper</a> ed estrai lo zip in una cartella che non cancellerai.</li>
+      <li>Apri la pagina delle estensioni: scrivi <code>chrome://extensions</code> nella barra degli indirizzi (su Edge <code>edge://extensions</code>).</li>
+      <li>Attiva <b>Modalità sviluppatore</b> (in alto a destra; su Edge in basso a sinistra).</li>
+      <li>Premi <b>Carica estensione non pacchettizzata</b> e scegli la cartella <code>bistrot-helper</code>.</li>
+      <li>Premi l'icona del puzzle 🧩, apri <b>BiStrot Helper</b>, incolla il <b>codice BiStrot</b> e premi Salva.</li>
+      <li>Torna qui e <a href="" onclick="location.reload();return false;">ricarica la pagina</a>.</li>
+    </ol>`;
+}
+
+async function openUpdater() {
+  const dlg = $("#updater");
+  const body = $("#updBody");
+  dlg.showModal();
+  if (!isDesktopChromium()) {
+    body.innerHTML = `<p>L'aggiornamento si avvia da <b>Chrome, Edge o Brave su PC</b>, con l'estensione BiStrot Helper.</p>
+      <p class="meta">I dati sono condivisi: quando qualcuno li aggiorna dal PC, qui li vedi già aggiornati.</p>`;
+    return;
+  }
+  body.innerHTML = `<p class="meta">Cerco l'estensione…</p>`;
+  const ping = await extSend({ type: "ping" });
+  if (!ping) { body.innerHTML = installSteps(); return; }
+  if (!ping.hasCode) {
+    body.innerHTML = `<p>BiStrot Helper è installata ✓ ma manca il <b>codice BiStrot</b>.</p>
+      <p>Premi l'icona del puzzle 🧩 → <b>BiStrot Helper</b>, incolla il codice e premi Salva. Poi riapri questa finestra.</p>`;
+    return;
+  }
+  const st = await extSend({ type: "status" });
+  if (st?.running) return trackUpdate();
+  body.innerHTML = `<p>BiStrot Helper è pronta ✓</p>
+    <p>Aprirà Wowhead in una scheda in background, leggerà le guide BiS di tutte le classi e le catene di quest,
+      poi chiuderà la scheda. Ci vogliono un paio di minuti: puoi continuare a usare il sito.</p>
+    <button id="startUpd" type="button">Avvia l'aggiornamento</button>`;
+  $("#startUpd").addEventListener("click", async () => { await extSend({ type: "update" }); trackUpdate(); });
+}
+
+async function trackUpdate() {
+  const body = $("#updBody");
+  body.innerHTML = `<p id="updStep">Avvio…</p><div class="bar"><i id="updFill"></i></div><p id="updCount" class="meta"></p>`;
+  for (;;) {
+    const j = await extSend({ type: "status" });
+    if (!j) { body.innerHTML = `<p class="meta">L'estensione non risponde: riprova tra poco.</p>`; return; }
+    const pct = j.total ? Math.round((j.current / j.total) * 100) : 3;
+    $("#updFill").style.width = `${j.done && !j.error ? 100 : pct}%`;
+    $("#updStep").textContent = j.error ? `Errore: ${j.error}` : j.step || "In corso…";
+    $("#updCount").textContent = j.total ? `${j.current} di ${j.total}` : "";
+    if (j.done) {
+      if (!j.error) {
+        body.insertAdjacentHTML("beforeend", `<p>✓ BiS aggiornati${j.log?.length ? ` (${j.log.length} avvisi)` : ""}.</p>`);
+        state.guides = [];
+        await showFreshness();
+        if (state.char && state.bis) {
+          try { await loadGuide($("#guide").value, state.bis.sets[+$("#set").value || 0].name); } catch (_) { /* ok */ }
+        }
+      }
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 1200));
+  }
+}
+
+$("#openUpdater").addEventListener("click", openUpdater);
+showFreshness();

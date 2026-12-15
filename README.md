@@ -19,10 +19,13 @@ Sito: https://dercas994.github.io/bistrot/ · prova senza armory: https://dercas
 | Sito (PWA) | `index.html`, `app.js`, `style.css` | GitHub Pages, nessun login |
 | Edge Function `bistrot` | `supabase/functions/bistrot` | personaggio da Battle.net, dati BiS dal database |
 | Parser Wowhead | `supabase/functions/bistrot/parser.js` | legge set, fonti, classifiche per slot e catene di quest |
-| Aggiornamento BiS | `tools/aggiorna-bis.js` | va lanciato da un browser su wowhead.com |
+| Estensione BiStrot Helper | `extension/` → `bistrot-helper.zip` | aggiorna i BiS dal pulsante "Aggiorna i BiS" del sito |
+| Aggiornamento manuale | `tools/aggiorna-bis.js` | stessa cosa, da incollare nella console su wowhead.com |
 
-Wowhead non accetta richieste dai server, quindi le pagine delle guide le legge un browser vero
-(`tools/aggiorna-bis.js`) e le invia alla Edge Function con un gettone temporaneo. La funzione
+Wowhead non accetta richieste dai server, quindi le pagine delle guide le legge un browser vero:
+l'estensione **BiStrot Helper** apre Wowhead in una scheda in background, legge guide e quest e le
+invia alla Edge Function con il *codice BiStrot* (tabella `bistrot.upload_tokens`).
+Dopo una modifica a `extension/`, rigenerare lo zip con `tools/build-extension.sh`. La funzione
 le analizza e le salva nello schema `bistrot` del database Supabase.
 
 ### Segreti della Edge Function

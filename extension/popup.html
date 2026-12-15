@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <style>
+    body { width: 300px; margin: 0; padding: 14px; background: #1b1410; color: #f3e6cf; font: 13px/1.45 system-ui, sans-serif; }
+    h1 { font: 700 18px Georgia, serif; color: #e0b252; margin: 0 0 8px; display: flex; gap: 8px; align-items: center; }
+    label { display: block; color: #b9a68a; margin: 10px 0 4px; }
+    input { width: 100%; box-sizing: border-box; background: #120d09; color: #f3e6cf; border: 1px solid #3d2e21; border-radius: 8px; padding: 7px; font: 12px monospace; }
+    button { margin-top: 8px; width: 100%; background: #e0b252; color: #24170a; border: 0; border-radius: 8px; padding: 9px; font-weight: 700; cursor: pointer; }
+    button.secondary { background: #3d2e21; color: #f3e6cf; }
+    .bar { height: 8px; background: #3d2e21; border-radius: 8px; overflow: hidden; margin-top: 10px; }
+    .bar i { display: block; height: 100%; background: #e0b252; width: 0; transition: width .4s; }
+    #msg { margin-top: 8px; color: #b9a68a; min-height: 1em; }
+    .err { color: #f19b8f !important; }
+    a { color: #e0b252; }
+  </style>
+</head>
+<body>
+  <h1><img src="icon-48.png" width="24" height="24" alt="">BiStrot Helper</h1>
+  <div id="codeBox">
+    <label for="code">Codice BiStrot</label>
+    <input id="code" type="password" placeholder="incolla qui il codice">
+    <button id="save" class="secondary">Salva codice</button>
+  </div>
+  <button id="go">Aggiorna i BiS adesso</button>
+  <div class="bar"><i id="fill"></i></div>
+  <p id="msg"></p>
+  <p><a href="https://dercas994.github.io/bistrot/" target="_blank">Apri BiStrot</a></p>
+  <script src="popup.js"></script>
+</body>
+</html>
