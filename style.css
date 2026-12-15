@@ -396,3 +396,4 @@ tr.e-skip td, tr.e-na td { opacity: .55; }
 .ench.e-ok, .ench.e-alt { border-color: #2f5a32; }
 .ench.e-skip, .ench.e-na { opacity: .55; }
 @media (max-width: 640px) { .ench-list { grid-template-columns: 1fr; } .ench-line { grid-template-columns: 84px 1fr; } }
+@media (max-width: 640px) { .ov-head { flex-wrap: wrap; } .ov-head .ov-score { text-align: left; } }
