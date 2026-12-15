@@ -169,7 +169,11 @@ function buildPlan(rows) {
       const f = all.find((t) => t.t === "faction");
       add(f ? `rep:${f.id}` : "rep", { type: "rep", title: f ? ent("faction", f.id).name : "Reputazione" }, { r });
     } else if (first === "vendor" || first === "token") {
-      add("vendor", { type: "vendor", title: "Da comprare o scambiare" }, { r });
+      // Stesso venditore, o stesso "pacchetto" (token) che dà più pezzi: un'unica tappa.
+      const tok = srcs[0].tokens.find((t) => t.t === "item");
+      if (npc) add(`vendor:npc:${npc.id}`, { type: "vendor", title: `Da ${ent("npc", npc.id).name || "un venditore"}` }, { r });
+      else if (tok) add(`vendor:item:${tok.id}`, { type: "vendor", title: ent("item", tok.id).name || "Acquisto" }, { r });
+      else add("vendor", { type: "vendor", title: "Da comprare o scambiare" }, { r });
     } else if (first === "drop") {
       add("drop", { type: "drop", title: "Drop (boss senza istanza indicata)" }, { r, npc: npc?.id });
     } else {
