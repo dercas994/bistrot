@@ -6,6 +6,7 @@ const API = "https://gnrkfohmrcjuakqyihxx.supabase.co/functions/v1/bistrot";
 const WH = "https://www.wowhead.com/forever"; // sempre la versione Forever!
 
 const $ = (s) => document.querySelector(s);
+const unesc = (s) => { const t = document.createElement("textarea"); t.innerHTML = String(s ?? ""); return t.value; };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 const state = { char: null, guides: [], bis: null };
@@ -288,7 +289,7 @@ function renderPickers(selectedPath, selectedSet) {
   $("#set").innerHTML = sets.map((s, i) =>
     `<option value="${i}"${s.name === selectedSet ? " selected" : ""}>${esc(s.name)}</option>`).join("");
   const saved = new Date(state.bis.savedAt).toLocaleDateString("it-IT", { day: "numeric", month: "long" });
-  $("#guideMeta").innerHTML = `Fonte: <a href="${esc(state.bis.url)}" target="_blank" rel="noopener">${esc(state.bis.title || "guida Wowhead")}</a>
+  $("#guideMeta").innerHTML = `Fonte: <a href="${esc(state.bis.url)}" target="_blank" rel="noopener">${esc(unesc(state.bis.title) || "guida Wowhead")}</a>
     ${state.bis.updated ? ` · aggiornata da Wowhead il ${esc(state.bis.updated)}` : ""} · letta da BiStrot il ${saved}`;
 }
 
@@ -361,7 +362,7 @@ function renderRaid() {
   el.innerHTML = `<section class="card"><h2>Pronto per il raid</h2>
     <p class="meta">Flask, elisir, cibi, pozioni, buff per le armi e incantamenti consigliati per questa specializzazione.
     Spunta quello che hai già in borsa: BiStrot se lo ricorda per questo personaggio.</p>
-    <p class="meta">Fonte e spiegazioni: <a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.title || "guida Wowhead")}</a>${saved}</p></section>${body}`;
+    <p class="meta">Fonte e spiegazioni: <a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(unesc(c.title) || "guida Wowhead")}</a>${saved}</p></section>${body}`;
   el.querySelectorAll("[data-check]").forEach((cb) => cb.addEventListener("change", () => {
     done[cb.dataset.check] = cb.checked;
     localStorage.setItem(keyBase, JSON.stringify(done));
