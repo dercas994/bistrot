@@ -864,7 +864,7 @@ function renderEnchants() {
 
 // ---------------- talenti ----------------
 function decodeBuild(code, trees) {
-  const segs = code.replace(/_t\d+$/, "").replace(/^[a-z]+/, "").split("-");
+  const segs = code.replace(/_t\d+.*$/, "").replace(/\/.*$/, "").replace(/^[a-z]+/, "").split("-");
   return segs.map((seg, ti) => {
     const order = trees ? [...trees[ti].talents].sort((a, b) => a.row - b.row || a.col - b.col) : [];
     return [...seg].map((d, i) => ({ t: order[i] || null, points: +d }));

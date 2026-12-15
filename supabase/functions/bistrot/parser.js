@@ -480,7 +480,7 @@ export function parseTalentGuide(html) {
   }
   labels.sort((a, b) => a.at - b.at);
   const builds = [];
-  for (const m of md.matchAll(/\[talent=([a-z-]+)\/([^\]\s]+)\]/gi)) {
+  for (const m of md.matchAll(/\[talent=([a-z-]+)\/([^\]\s]+)[^\]]*\]/gi)) {
     const before = labels.filter((l) => l.at < m.index);
     const near = before[before.length - 1];
     const sec = [...before].reverse().find((l) => l.kind === "h2");
