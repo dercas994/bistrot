@@ -66,7 +66,7 @@ function renderTokens(tokens) {
     switch (t.t) {
       case "text": return esc(t.v.replace(/\[\/?[a-z-]+(?:[ =][^\]]*)?\]/gi, "").trim());
       case "money": return money(t.v);
-      case "currency": return `${t.qty} × ${link("currency", t.id, "valuta")}`;
+      case "currency": return `${t.qty} × <a class="wh cur" data-cur="${t.id}" href="${whUrl("currency", t.id)}" target="_blank" rel="noopener" data-wh-icon-added="true">${esc(currencyName(t.id))}</a>`;
       case "itemcost": return `${t.qty} × ${entLink("item", t.id)}`;
       default: return entLink(t.t, t.id) + (t.qty ? ` ×${t.qty}` : "");
     }
@@ -75,6 +75,31 @@ function renderTokens(tokens) {
 
 function refreshTooltips() {
   try { window.$WowheadPower?.refreshLinks(); } catch (_) { /* nulla */ }
+  resolveCurrencies();
+}
+
+// Nomi delle valute (es. Tarnished Undermine Real): li chiede alle tooltip di Wowhead Forever
+// e li ricorda nel browser.
+const CUR_KEY = "bistrot:currencies";
+const curCache = (() => { try { return JSON.parse(localStorage.getItem(CUR_KEY) || "{}"); } catch (_) { return {}; } })();
+function currencyName(id) { return curCache[id]?.name || "valuta"; }
+async function resolveCurrencies() {
+  const links = [...document.querySelectorAll("a.cur[data-cur]")];
+  const ids = [...new Set(links.map((l) => l.dataset.cur))];
+  for (const id of ids) {
+    if (!curCache[id]) {
+      try {
+        const j = await fetch(`https://nether.wowhead.com/forever/tooltip/currency/${id}`).then((r) => r.json());
+        if (j?.name) { curCache[id] = { name: j.name, icon: j.icon }; localStorage.setItem(CUR_KEY, JSON.stringify(curCache)); }
+      } catch (_) { continue; }
+    }
+    const c = curCache[id];
+    if (!c) continue;
+    for (const l of links.filter((x) => x.dataset.cur === id)) {
+      const img = c.icon ? `<img class="cur-ico" src="https://wow.zamimg.com/images/wow/icons/tiny/${esc(c.icon)}.gif" alt="" width="15" height="15">` : "";
+      l.innerHTML = `${img}${esc(c.name)}`;
+    }
+  }
 }
 
 // ---------------- slot ----------------

@@ -301,3 +301,5 @@ main > *, #gearView > *, #raidView > * { min-width: 0; }
   .tile-slot { font-size: .68rem; }
   .ov-score b { font-size: 1.7rem; }
 }
+
+.cur-ico { vertical-align: -2px; margin-right: 4px; border-radius: 3px; }
