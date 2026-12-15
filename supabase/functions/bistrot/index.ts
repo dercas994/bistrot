@@ -174,6 +174,7 @@ async function getCharacter(region: string, slug: string) {
   ]);
   const equipped = (eq?.equipped_items || []).map((it: any) => ({
     slot: it.slot?.type,
+    inv: it.inventory_type?.type ?? null, // es. TWOHWEAPON
     id: it.item?.id,
     name: it.name,
     quality: it.quality?.type,

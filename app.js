@@ -154,7 +154,7 @@ function rankOf(itemId) {
 function analyse(set, char) {
   const eq = equippedBySlot(char);
   const used = new Set();
-  return set.rows.map((row) => {
+  const out = set.rows.map((row) => {
     const key = slotKey(row.slot);
     const worn = key ? (eq[key] || []) : [];
     const ids = row.alts?.length ? row.alts : (row.entity.t === "item" ? [row.entity.id] : []);
@@ -167,6 +167,20 @@ function analyse(set, char) {
     if (status === "missing" && currentRank && !/^bis/i.test(currentRank)) status = "close";
     return { row, key, status, current, currentRank };
   });
+  // Arma a due mani: occupa anche la mano secondaria, che segue lo stato della principale.
+  const mh = (eq.MAIN_HAND || [])[0];
+  const twoHand = mh && (mh.inv === "TWOHWEAPON" || /two.?hand|2h|staff|polearm/i.test(mh.inv || ""));
+  if (twoHand) {
+    const main = out.find((r) => r.key === "MAIN_HAND");
+    for (const r of out) {
+      if (r.key !== "OFF_HAND" || r.status === "ok") continue;
+      r.twoHand = true;
+      r.current = [mh];
+      r.status = main?.status === "ok" || main?.status === "close" ? "close" : "missing";
+      r.currentRank = main?.currentRank || null;
+    }
+  }
+  return out;
 }
 
 // Quest nella versione della fazione del personaggio (1 = Alleanza, 2 = Orda, 3 = entrambe).
@@ -255,6 +269,9 @@ function slotName(r) {
 
 function nowText(r) {
   const cur = r.current.map((c) => link("item", c.id, c.name, QUALITY[c.quality])).join(", ");
+  if (r.twoHand) {
+    return `<span class="muted">Occupata dall'arma a due mani</span> ${cur}${r.currentRank ? ` <span class="chip amber">già ${esc(r.currentRank)}</span>` : ""}`;
+  }
   if (!r.current.length) return `<span class="muted">Slot vuoto</span>`;
   const rank = r.currentRank ? ` <span class="chip amber">già ${esc(r.currentRank)}</span>` : "";
   return `<span class="muted">Al posto di</span> ${cur}${rank}`;
@@ -262,6 +279,9 @@ function nowText(r) {
 
 function pieceRow(p, extra = "") {
   const r = p.r;
+  if (r.key === "MAIN_HAND" && r.current[0]?.inv === "TWOHWEAPON" && state.bis.sets.length) {
+    extra = `<div><span class="muted">Usi un'arma a due mani: per passare a questa ti serve anche la mano secondaria della lista.</span></div>` + extra;
+  }
   return `<div class="piece" id="piece-${r.idx}">
     ${icon(r.row.entity.id) || '<span class="icon ph"></span>'}
     <div class="piece-main">
