@@ -585,6 +585,18 @@ export function parseStatPriority(html) {
     if (lists.some((x) => x.name === name)) name = `${name} (${lists.length + 1})`;
     lists.push({ name, items });
   }
+  // Piano B: voci [li] sotto il titolo "Stat Priority" anche se l'elenco non è aperto bene.
+  if (!lists.length) {
+    const h = md.search(/\[h2[^\]]*\][^\[]*priority/i);
+    if (h >= 0) {
+      const next = md.slice(h + 5).search(/\[h2/i);
+      const sec = md.slice(h, next >= 0 ? h + 5 + next : md.length);
+      const items = [...sec.matchAll(/\[li\]([\s\S]*?)\[\/li\]/gi)]
+        .map((m) => cleanText(m[1].replace(/\[(spell|item)=\d+[^\]]*\]/g, " ").replace(/\[[^\]]*\]/g, " ")))
+        .filter(Boolean).map(parsePriorityItem);
+      if (items.length >= 3 && items.filter((x) => x.stat).length >= Math.ceil(items.length / 2)) lists.push({ name: "Stat Priority", items });
+    }
+  }
   return { title, updated, lists, order: lists[0]?.items.map((x) => x.text) || [] };
 }
 
