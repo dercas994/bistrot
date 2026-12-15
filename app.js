@@ -38,7 +38,7 @@ function link(type, id, name, quality) {
 }
 
 function ent(type, id) {
-  const e = state.bis?.entities?.[type]?.[id];
+  const e = state.bis?.entities?.[type]?.[id] || state.bis?.consumables?.entities?.[type]?.[id];
   return e || { name: "" };
 }
 
@@ -321,9 +321,59 @@ function render() {
       <td><span class="pill ${r.status}">${LABEL[r.status]}${r.status === "close" ? ` · ${esc(r.currentRank)}` : ""}</span></td>
     </tr>`).join("")}</tbody>`;
 
+  renderRaid();
   refreshTooltips();
   saveUrl();
 }
+
+// ---------------- "Pronto per il raid": incantamenti e consumabili ----------------
+function renderRaid() {
+  const c = state.bis.consumables;
+  const el = $("#raidView");
+  if (!c?.sections?.length) {
+    el.innerHTML = `<section class="card"><h2>Pronto per il raid</h2>
+      <p>La guida Wowhead di questa specializzazione non ha ancora una sezione di incantamenti e consumabili.</p></section>`;
+    return;
+  }
+  const keyBase = `bistrot:check:${state.char.region}:${state.char.slug}:${state.bis.path}`;
+  const done = JSON.parse(localStorage.getItem(keyBase) || "{}");
+  let n = 0;
+  const order = [...c.sections].sort((a, b) => (a.kind === "consumables" ? 0 : 1) - (b.kind === "consumables" ? 0 : 1));
+  const body = order.map((s) => {
+    const blocks = s.blocks.map((b) => {
+      const h = b.heading ? `<h3>${esc(b.heading)}</h3>` : "";
+      if (b.list) {
+        const items = b.list.map((toks, i) => {
+          const id = `c${n++}`;
+          return `<li><label><input type="checkbox" data-check="${id}"${done[id] ? " checked" : ""}>
+            ${b.ordered ? `<span class="num">${i + 1}.</span>` : ""}<span>${renderTokens(toks)}</span></label></li>`;
+        }).join("");
+        return `${h}<ul class="checklist">${items}</ul>`;
+      }
+      const t = b.table;
+      return `${h}<div class="table-wrap"><table><thead><tr>${t.head.map((x) => `<th>${esc(x)}</th>`).join("")}</tr></thead>
+        <tbody>${t.rows.map((r) => `<tr>${r.map((cell) => `<td>${renderTokens(cell)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+    }).join("");
+    const title = s.kind === "consumables" ? "Consumabili" : "Incantamenti";
+    return `<section class="card raid"><p class="kind">${title}</p><h2>${esc(s.title)}</h2>${blocks}</section>`;
+  }).join("");
+  const saved = c.updated ? ` · aggiornata da Wowhead il ${esc(c.updated)}` : "";
+  el.innerHTML = `<section class="card"><h2>Pronto per il raid</h2>
+    <p class="meta">Flask, elisir, cibi, pozioni, buff per le armi e incantamenti consigliati per questa specializzazione.
+    Spunta quello che hai già in borsa: BiStrot se lo ricorda per questo personaggio.</p>
+    <p class="meta">Fonte e spiegazioni: <a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.title || "guida Wowhead")}</a>${saved}</p></section>${body}`;
+  el.querySelectorAll("[data-check]").forEach((cb) => cb.addEventListener("change", () => {
+    done[cb.dataset.check] = cb.checked;
+    localStorage.setItem(keyBase, JSON.stringify(done));
+  }));
+}
+
+document.querySelectorAll(".tabs [data-view]").forEach((b) => b.addEventListener("click", () => {
+  document.querySelectorAll(".tabs [data-view]").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
+  $("#gearView").hidden = b.dataset.view !== "gearView";
+  $("#raidView").hidden = b.dataset.view !== "raidView";
+  refreshTooltips();
+}));
 
 // ---------------- scelta guida / set ----------------
 const TREE_TO_SPEC = { "feral combat": "feral" };

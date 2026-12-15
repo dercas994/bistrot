@@ -69,6 +69,14 @@
         <p id="guideMeta" class="meta"></p>
       </div>
 
+      <nav class="tabs" role="tablist">
+        <button type="button" role="tab" data-view="gearView" aria-selected="true">🛡️ Equipaggiamento</button>
+        <button type="button" role="tab" data-view="raidView" aria-selected="false">⚗️ Pronto per il raid</button>
+      </nav>
+
+      <div id="raidView" hidden></div>
+
+      <div id="gearView">
       <div id="summary" class="summary"></div>
 
       <section class="card">
@@ -83,6 +91,7 @@
         <h2>Pezzo per pezzo</h2>
         <div class="table-wrap"><table id="slots" class="slots"></table></div>
       </section>
+      </div>
     </section>
 
     <section id="empty" class="card welcome">
