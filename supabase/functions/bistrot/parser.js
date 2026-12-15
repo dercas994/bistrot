@@ -1,0 +1,332 @@
+// BiStrot - parser delle guide BiS di Wowhead (WoW: Forever).
+// Puro JavaScript, senza DOM: gira in Deno (Edge Function), Node e browser.
+
+const GATHERER_TYPES = {
+  1: "npc", 2: "object", 3: "item", 4: "itemset", 5: "quest",
+  6: "spell", 7: "zone", 8: "faction", 15: "skill",
+};
+
+// Legge una stringa JSON che inizia a `start` (sul carattere ").
+function readJsonString(text, start) {
+  let i = start + 1;
+  while (i < text.length) {
+    const c = text[i];
+    if (c === "\\") { i += 2; continue; }
+    if (c === '"') break;
+    i++;
+  }
+  return JSON.parse(text.slice(start, i + 1));
+}
+
+// Legge un oggetto JSON bilanciato che inizia a `start` (sul carattere {).
+function readJsonObject(text, start) {
+  let depth = 0, i = start, inStr = false;
+  for (; i < text.length; i++) {
+    const c = text[i];
+    if (inStr) {
+      if (c === "\\") { i++; continue; }
+      if (c === '"') inStr = false;
+      continue;
+    }
+    if (c === '"') inStr = true;
+    else if (c === "{") depth++;
+    else if (c === "}") { depth--; if (depth === 0) break; }
+  }
+  return JSON.parse(text.slice(start, i + 1));
+}
+
+export function extractMarkup(html) {
+  // Il corpo della guida è quello che contiene la sezione dei set BiS.
+  const re = /WH\.markup\.printHtml\(\s*"/g;
+  let m, best = "";
+  while ((m = re.exec(html))) {
+    const s = readJsonString(html, m.index + m[0].length - 1);
+    if (s.length > best.length) best = s;
+  }
+  return best;
+}
+
+export function extractEntities(html) {
+  const out = {};
+  const re = /WH\.Gatherer\.addData\(\s*(\d+)\s*,\s*\d+\s*,\s*\{/g;
+  let m;
+  while ((m = re.exec(html))) {
+    const type = GATHERER_TYPES[m[1]];
+    if (!type) continue;
+    let data;
+    try { data = readJsonObject(html, m.index + m[0].length - 1); } catch { continue; }
+    out[type] ||= {};
+    for (const [id, v] of Object.entries(data)) {
+      const e = { name: v.name_enus || v.name || "" };
+      if (v.icon) e.icon = v.icon;
+      if (v.quality !== undefined) e.quality = v.quality;
+      if (v.jsonequip && v.jsonequip.slotbak) e.inv = v.jsonequip.slotbak;
+      if (v.jsonequip && v.jsonequip.reqlevel) e.reqlevel = v.jsonequip.reqlevel;
+      out[type][id] = { ...(out[type][id] || {}), ...e };
+    }
+  }
+  return out;
+}
+
+// Trova i blocchi [tag ...]...[/tag] di primo livello, gestendo l'annidamento.
+function findBlocks(text, tag) {
+  const blocks = [];
+  const open = new RegExp(`\\[${tag}(?=[\\s\\]=])([^\\]]*)\\]`, "gi");
+  const anyTag = new RegExp(`\\[(\\/?)${tag}(?=[\\s\\]=])([^\\]]*)\\]`, "gi");
+  let m;
+  while ((m = open.exec(text))) {
+    let depth = 0, j;
+    anyTag.lastIndex = m.index;
+    let t;
+    while ((t = anyTag.exec(text))) {
+      if (t[1] === "/") depth--; else depth++;
+      if (depth === 0) { j = t.index; break; }
+    }
+    if (j === undefined) break;
+    blocks.push({ attrs: m[1], inner: text.slice(m.index + m[0].length, j), start: m.index, end: anyTag.lastIndex });
+    open.lastIndex = anyTag.lastIndex;
+  }
+  return blocks;
+}
+
+function attr(attrs, name) {
+  const m = attrs.match(new RegExp(`${name}=(?:"([^"]*)"|([^\\s\\]]+))`, "i"));
+  return m ? (m[1] ?? m[2]) : null;
+}
+
+function cleanText(s) {
+  return s.replace(/\[\/?(b|i|u|small|color[^\]]*|span[^\]]*|url[^\]]*)\]/gi, "")
+    .replace(/\[icon[^\]]*\]\[\/icon\]/gi, "")
+    .replace(/\s+/g, " ").trim();
+}
+
+// Trasforma una cella "Source" in righe di token.
+export function parseSource(cell) {
+  const lines = cell.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  return lines.map(parseSourceLine);
+}
+
+const TOKEN_RE = /\[(item|npc|zone|quest|spell|skill|faction|object|itemset|currency)=(\d+)[^\]]*\](?:\s*x(\d+))?|\[money(?:\s+currency=(\d+),(\d+)|\s+items=(\d+),(\d+)|=(\d+))[^\]]*\]/gi;
+
+function parseSourceLine(line) {
+  const tokens = [];
+  let last = 0, m;
+  TOKEN_RE.lastIndex = 0;
+  while ((m = TOKEN_RE.exec(line))) {
+    const txt = cleanText(line.slice(last, m.index));
+    if (txt) tokens.push({ t: "text", v: txt });
+    if (m[1]) {
+      const tok = { t: m[1].toLowerCase(), id: +m[2] };
+      if (m[3]) tok.qty = +m[3];
+      tokens.push(tok);
+    } else if (m[4]) {
+      tokens.push({ t: "currency", id: +m[4], qty: +m[5] });
+    } else if (m[6]) {
+      tokens.push({ t: "itemcost", id: +m[6], qty: +m[7] });
+    } else if (m[8]) {
+      tokens.push({ t: "money", v: +m[8] });
+    }
+    last = TOKEN_RE.lastIndex;
+  }
+  const rest = cleanText(line.slice(last));
+  if (rest) tokens.push({ t: "text", v: rest });
+  return { kind: classify(tokens), tokens };
+}
+
+const PROF_RE = /tailoring|leatherworking|blacksmithing|engineering|enchanting|alchemy|jewelcrafting|crafted/;
+
+function classify(tokens) {
+  const has = (t) => tokens.some((x) => x.t === t);
+  const text = tokens.filter((x) => x.t === "text").map((x) => x.v).join(" ").toLowerCase();
+  if (has("skill") || PROF_RE.test(text)) return "craft";
+  if (has("faction") || /exalted|revered|honored|friendly/.test(text)) return "reputation";
+  if (has("quest") || /quest/.test(text)) return "quest";
+  if (/pvp|rank \d+/.test(text)) return "pvp";
+  if (/black market/.test(text)) return "blackmarket";
+  if (/token/.test(text)) return "token";
+  if (has("npc") && (has("money") || has("currency") || has("itemcost") || /vendor/.test(text))) return "vendor";
+  if (has("npc") || has("object")) return "drop";
+  if (/zone drop|world drop|world boe|\bboe\b/.test(text)) return "zonedrop";
+  if (/vendor/.test(text) || has("money") || has("currency") || has("itemcost")) return "vendor";
+  if (has("item")) return "token";
+  if (has("zone") || /drop|boss/.test(text)) return "drop";
+  if (/unknown|unkown|tbc|not confirmed/.test(text)) return "unknown";
+  return "other";
+}
+
+function parseTableRows(tableInner) {
+  const rows = [];
+  for (const tr of findBlocks(tableInner, "tr")) {
+    const cells = findBlocks(tr.inner, "td").map((c) => c.inner.trim());
+    if (cells.length) rows.push(cells);
+  }
+  return rows;
+}
+
+function entityOf(cell) {
+  const m = cell.match(/\[(item|spell)=(\d+)/i);
+  return m ? { t: m[1].toLowerCase(), id: +m[2] } : null;
+}
+
+// Tutti gli oggetti citati in una cella (es. versione Horda / Alleanza).
+function altsOf(cell) {
+  return [...cell.matchAll(/\[item=(\d+)/gi)].map((m) => +m[1]);
+}
+
+// Nomi delle schede [tab name=...] aperte alla posizione `pos`.
+function tabStackAt(md, pos) {
+  const stack = [];
+  const re = /\[(\/?)tab(?=[\s\]=])([^\]]*)\]/gi;
+  let m;
+  while ((m = re.exec(md)) && m.index < pos) {
+    if (m[1] === "/") stack.pop();
+    else stack.push(attr(m[2], "name") || "");
+  }
+  return stack;
+}
+
+function headingBefore(md, pos) {
+  const hs = [...md.slice(0, pos).matchAll(/\[h[23]([^\]]*)\]([^\[]*)/g)];
+  const h = hs[hs.length - 1];
+  if (!h) return "";
+  const toc = attr(h[1], "toc");
+  const txt = toc && toc !== "false" ? toc : h[2];
+  return cleanText(txt.replace(/\s+for\s+.*$/i, "").replace(/\s+in\s+phase\s+\d+.*$/i, "").replace(/\s*-?\s*WoW:? Forever/i, ""));
+}
+
+// Trova le tabelle "Slot / Oggetto / Fonte", ovunque siano nella guida.
+export function parseSets(md) {
+  const sets = [];
+  for (const table of findBlocks(md, "table")) {
+    const rows = parseTableRows(table.inner);
+    if (rows.length < 5) continue;
+    const head = rows[0].map((c) => cleanText(c).toLowerCase());
+    if (!(head[0] === "slot" && head.length >= 3 && /source/.test(head[2]))) continue;
+    const stack = tabStackAt(md, table.start);
+    if (stack.some((n) => /enchant|gem|consumable/i.test(n))) continue;
+    const named = stack.filter((n) => n && !/^gear$/i.test(n));
+    const name = named[named.length - 1] || headingBefore(md, table.start) || "BiS";
+    const out = rows.slice(1)
+      .filter((c) => c.length >= 3)
+      .map((c) => ({ slot: cleanText(c[0]), entity: entityOf(c[1]), alts: altsOf(c[1]), sources: parseSource(c[2]) }))
+      .filter((r) => r.entity && r.slot);
+    if (out.length < 5) continue;
+    let unique = name, k = 2;
+    while (sets.some((x) => x.name === unique)) unique = `${name} (${k++})`;
+    sets.push({ name: unique, rows: out });
+  }
+  return sets;
+}
+
+// Se la guida ha solo le classifiche per slot, costruisce un set con i "BiS".
+export function setFromRankings(rankings) {
+  const rows = [];
+  for (const g of rankings) {
+    const bis = g.items.filter((x) => /^bis/i.test(x.rank));
+    const pick = bis.length ? bis : g.items.slice(0, 1);
+    const n = /ring|trinket/i.test(g.group) ? 2 : 1;
+    pick.slice(0, n).forEach((x, i) => rows.push({
+      slot: n > 1 ? `${g.group.replace(/s$/, "")} ${i + 1}` : g.group,
+      entity: x.entity, alts: x.entity.t === "item" ? [x.entity.id] : [], sources: x.sources,
+    }));
+  }
+  return rows.length >= 5 ? { name: "BiS per slot", rows, synthetic: true } : null;
+}
+
+// Tabelle "Rank / Item / Source" sotto ogni titolo [h3 toc="Head"] ecc.
+export function parseRankings(md) {
+  const out = [];
+  const heads = [...md.matchAll(/\[h3[^\]]*toc="([^"]+)"[^\]]*\]/g)];
+  heads.forEach((h, i) => {
+    const end = i + 1 < heads.length ? heads[i + 1].index : md.length;
+    const section = md.slice(h.index, end);
+    const items = [];
+    for (const table of findBlocks(section, "table")) {
+      for (const c of parseTableRows(table.inner)) {
+        if (c.length < 3) continue;
+        const rank = cleanText(c[0]);
+        if (/^rank$/i.test(rank)) continue;
+        const entity = entityOf(c[1]);
+        if (!entity) continue;
+        items.push({ rank, entity, sources: parseSource(c[2]) });
+      }
+    }
+    if (items.length) out.push({ group: h[1], items });
+  });
+  return out;
+}
+
+export function parseGuide(html) {
+  const md = extractMarkup(html);
+  const entities = extractEntities(html);
+  const title = (html.match(/<h1[^>]*>([^<]+)<\/h1>/) || [])[1]?.trim() || "";
+  const updated = (html.match(/class="date-tip"[^>]*>\s*([\d/]+)/) || [])[1] || null;
+  const rankings = parseRankings(md);
+  const sets = parseSets(md);
+  const synth = setFromRankings(rankings);
+  if (synth && !sets.length) sets.push(synth);
+  // Tiene solo le entità citate, per alleggerire la risposta.
+  const used = {};
+  const mark = (t, id) => { (used[t] ||= new Set()).add(String(id)); };
+  const walk = (rows) => rows.forEach((r) => {
+    if (r.entity) mark(r.entity.t, r.entity.id);
+    (r.alts || []).forEach((id) => mark("item", id));
+    r.sources.forEach((s) => s.tokens.forEach((k) => { if (k.id && k.t !== "currency") mark(k.t === "itemcost" ? "item" : k.t, k.id); }));
+  });
+  sets.forEach((s) => walk(s.rows));
+  rankings.forEach((g) => walk(g.items));
+  const ents = {};
+  for (const [t, ids] of Object.entries(used)) {
+    ents[t] = {};
+    for (const id of ids) ents[t][id] = entities[t]?.[id] || { name: "" };
+  }
+  return { title, updated, sets, rankings, entities: ents };
+}
+
+// ---------- pagina di una quest: catena ("Series") e dati principali ----------
+export function parseQuest(html, id) {
+  const name = (html.match(/<h1[^>]*>([^<]+)<\/h1>/) || [])[1]?.trim() || "";
+  const series = [];
+  const sm = html.match(/<table class="series">([\s\S]*?)<\/table>/);
+  if (sm) {
+    for (const row of sm[1].matchAll(/<tr>([\s\S]*?)<\/tr>/g)) {
+      const a = row[1].match(/quest=(\d+)[^"]*">([^<]+)<\/a>/);
+      const b = row[1].match(/<b>([^<]+)<\/b>/);
+      if (a) series.push({ id: +a[1], name: decode(a[2]) });
+      else if (b) series.push({ id, name: decode(b[1]), current: true });
+    }
+  }
+  // Riquadro informazioni (markup con livello, inizio, fazione...).
+  let info = "";
+  const re = /WH\.markup\.printHtml\(\s*"/g;
+  let m;
+  while ((m = re.exec(html))) {
+    const s = readJsonString(html, m.index + m[0].length - 1);
+    if (/Start:|Level:|Requires level/.test(s) && s.length < 4000) { info = s; break; }
+  }
+  const pick = (r) => (info.match(r) || [])[1] || null;
+  const start = info.match(/Start:\s*\[url=\/forever\/(npc|object|item)=(\d+)[^\]]*\]([^\[]+)\[\/url\]/);
+  const end = info.match(/End:\s*\[url=\/forever\/(npc|object|item)=(\d+)[^\]]*\]([^\[]+)\[\/url\]/);
+  const side = pick(/Side:\s*(?:\[span[^\]]*\])?([A-Za-z]+)/);
+  return {
+    id, name: decode(name), series,
+    level: pick(/Level:\s*(\d+)/) ? +pick(/Level:\s*(\d+)/) : null,
+    reqLevel: pick(/Requires level\s*(\d+)/) ? +pick(/Requires level\s*(\d+)/) : null,
+    type: pick(/Type:\s*([^\[]+)\[/)?.trim() || null,
+    side,
+    start: start ? { t: start[1], id: +start[2], name: decode(start[3]) } : null,
+    end: end ? { t: end[1], id: +end[2], name: decode(end[3]) } : null,
+  };
+}
+
+function decode(s) {
+  return String(s).replace(/&amp;/g, "&").replace(/&#0?39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").trim();
+}
+
+// Tutti gli ID quest citati nei set di una guida.
+export function questIdsOf(guide) {
+  const ids = new Set();
+  for (const s of guide.sets) for (const r of s.rows) for (const src of r.sources)
+    for (const t of src.tokens) if (t.t === "quest") ids.add(t.id);
+  return [...ids];
+}

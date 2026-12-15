@@ -1,0 +1,210 @@
+// BiStrot - Edge Function (Supabase, Deno).
+//
+// Lettura (pubblica, nessun login):
+//   GET ?action=guides                                  elenco guide salvate
+//   GET ?action=bis&path=druid/restoration/bis-gear     set BiS + catene quest
+//   GET ?action=character&region=eu&slug=nome-cognome   personaggio dall'API Battle.net
+//
+// Aggiornamento dati Wowhead (solo con gettone temporaneo, vedi tools/aggiorna-bis.js):
+//   POST ?action=upload-guide&path=...   corpo = HTML della guida Wowhead
+//   POST ?action=upload-quest&id=...     corpo = HTML della pagina della quest
+//
+// Wowhead non accetta richieste dai server: le pagine le legge un browser vero
+// e le invia qui, dove vengono analizzate e salvate nello schema "bistrot".
+
+import postgres from "npm:postgres@3.4.5";
+import { parseGuide, parseQuest, questIdsOf } from "./parser.js";
+
+const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { max: 2, prepare: false });
+
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-upload-token",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+};
+
+function json(body: unknown, status = 200, maxAge = 0) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      ...CORS,
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": maxAge ? `public, max-age=${maxAge}` : "no-store",
+    },
+  });
+}
+
+class HttpError extends Error {
+  constructor(public status: number, msg: string) { super(msg); }
+}
+
+const PATH_RE = /^[a-z-]+\/[a-z-]+\/bis-gear[a-z0-9-]*$/;
+
+function describe(path: string) {
+  const [cls, spec, page] = path.split("/");
+  const variant = page.replace(/^bis-gear-?/, "");
+  return { path, class: cls, spec, variant: variant || null };
+}
+
+// ---------- lettura dati salvati ----------
+async function listGuides() {
+  const rows = await sql`
+    select path, class, spec, variant, updated_at,
+           data->>'title' as title, data->>'updated' as wowhead_updated,
+           (select coalesce(jsonb_agg(s->>'name'), '[]'::jsonb) from jsonb_array_elements(data->'sets') s) as sets
+    from bistrot.guides order by class, spec, variant nulls first`;
+  return rows;
+}
+
+async function getBis(path: string) {
+  const [g] = await sql`select data, updated_at from bistrot.guides where path = ${path}`;
+  if (!g) throw new HttpError(404, "Guida non ancora scaricata");
+  const ids = questIdsOf(g.data);
+  const quests: Record<string, unknown> = {};
+  if (ids.length) {
+    for (const q of await sql`select id, data from bistrot.quests where id = any(${ids})`) quests[q.id] = q.data;
+  }
+  return { ...describe(path), ...g.data, savedAt: g.updated_at, quests };
+}
+
+// ---------- caricamento dal browser ----------
+async function checkToken(req: Request) {
+  const t = req.headers.get("x-upload-token") || "";
+  if (t.length < 20) throw new HttpError(401, "Gettone mancante");
+  const [ok] = await sql`select 1 from bistrot.upload_tokens where token = ${t} and expires_at > now()`;
+  if (!ok) throw new HttpError(401, "Gettone non valido o scaduto");
+}
+
+async function uploadGuide(path: string, html: string) {
+  const g = parseGuide(html);
+  if (!g.sets.length) throw new HttpError(422, "Nessun set BiS trovato in questa pagina");
+  const d = describe(path);
+  const data = { ...g, url: `https://www.wowhead.com/forever/guide/classes/${path}` };
+  await sql`
+    insert into bistrot.guides (path, class, spec, variant, data, updated_at)
+    values (${path}, ${d.class}, ${d.spec}, ${d.variant}, ${sql.json(data)}, now())
+    on conflict (path) do update set data = excluded.data, updated_at = now()`;
+  return { path, sets: g.sets.map((s: any) => `${s.name} (${s.rows.length})`), quests: questIdsOf(g) };
+}
+
+async function uploadQuest(id: number, html: string) {
+  const q = parseQuest(html, id);
+  if (!q.name) throw new HttpError(422, "Pagina quest non riconosciuta");
+  await sql`
+    insert into bistrot.quests (id, data, updated_at) values (${id}, ${sql.json(q)}, now())
+    on conflict (id) do update set data = excluded.data, updated_at = now()`;
+  return { id, name: q.name, steps: q.series.length };
+}
+
+// ---------- Battle.net ----------
+let token: { value: string; exp: number } | null = null;
+async function bnetToken() {
+  if (token && Date.now() < token.exp) return token.value;
+  const id = Deno.env.get("BLIZZARD_CLIENT_ID"), secret = Deno.env.get("BLIZZARD_CLIENT_SECRET");
+  if (!id || !secret) throw new HttpError(503, "Credenziali Battle.net non ancora configurate");
+  const r = await fetch("https://oauth.battle.net/token", {
+    method: "POST",
+    headers: { Authorization: "Basic " + btoa(`${id}:${secret}`), "Content-Type": "application/x-www-form-urlencoded" },
+    body: "grant_type=client_credentials",
+  });
+  if (!r.ok) throw new HttpError(502, `Battle.net non ha concesso il token (${r.status})`);
+  const j = await r.json();
+  token = { value: j.access_token, exp: Date.now() + (j.expires_in - 300) * 1000 };
+  return token.value;
+}
+
+async function bnet(region: string, path: string, optional = false) {
+  const t = await bnetToken();
+  const url = `https://${region}.api.blizzard.com${path}?namespace=profile-forever-${region}&locale=en_US`;
+  const r = await fetch(url, { headers: { Authorization: `Bearer ${t}` } });
+  if (r.ok) return await r.json();
+  if (optional) return null;
+  if (r.status === 404) {
+    throw new HttpError(404, "Personaggio non trovato. Controlla il link: il profilo deve essere visibile sull'armory.");
+  }
+  throw new HttpError(502, `Battle.net ha risposto ${r.status}`);
+}
+
+const charCache = new Map<string, { at: number; data: unknown }>();
+
+async function getCharacter(region: string, slug: string) {
+  const key = `${region}:${slug}`;
+  const hit = charCache.get(key);
+  if (hit && Date.now() - hit.at < 2 * 60e3) return hit.data;
+  const base = `/profile/wow/character/${encodeURIComponent(slug)}`;
+  const [p, eq, sp] = await Promise.all([
+    bnet(region, base),
+    bnet(region, `${base}/equipment`),
+    bnet(region, `${base}/specializations`, true),
+  ]);
+  const equipped = (eq?.equipped_items || []).map((it: any) => ({
+    slot: it.slot?.type,
+    id: it.item?.id,
+    name: it.name,
+    quality: it.quality?.type,
+    ilvl: it.level?.value ?? null,
+    enchants: (it.enchantments || []).map((e: any) => e.display_string).filter(Boolean),
+  }));
+  // Talenti stile Classic: punti spesi per albero, per indovinare la specializzazione.
+  const trees: { name: string; points: number }[] = [];
+  for (const g of sp?.specialization_groups || []) {
+    if (g.is_active === false) continue;
+    for (const s of g.specializations || []) trees.push({ name: s.specialization_name, points: s.spent_points ?? 0 });
+  }
+  const data = {
+    region, slug,
+    name: p.name, surname: p.surname ?? null, level: p.level,
+    class: p.character_class?.name ?? null, race: p.race?.name ?? null,
+    faction: p.faction?.type ?? null, activeSpec: p.active_spec?.name ?? null,
+    trees, equipped,
+  };
+  charCache.set(key, { at: Date.now(), data });
+  return data;
+}
+
+// ---------- handler ----------
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+  const u = new URL(req.url);
+  const action = u.searchParams.get("action");
+  try {
+    if (req.method === "POST") {
+      await checkToken(req);
+      const html = await req.text();
+      if (html.length < 1000) throw new HttpError(400, "Pagina vuota");
+      if (action === "upload-guide") {
+        const path = (u.searchParams.get("path") || "").toLowerCase();
+        if (!PATH_RE.test(path)) throw new HttpError(400, "Percorso guida non valido");
+        return json(await uploadGuide(path, html));
+      }
+      if (action === "upload-quest") {
+        const id = Number(u.searchParams.get("id"));
+        if (!Number.isInteger(id) || id <= 0) throw new HttpError(400, "ID quest non valido");
+        return json(await uploadQuest(id, html));
+      }
+      throw new HttpError(400, "Azione non valida");
+    }
+
+    if (action === "guides") return json(await listGuides(), 200, 300);
+
+    if (action === "bis") {
+      const path = (u.searchParams.get("path") || "").toLowerCase();
+      if (!PATH_RE.test(path)) throw new HttpError(400, "Percorso guida non valido");
+      return json(await getBis(path), 200, 300);
+    }
+
+    if (action === "character") {
+      const region = (u.searchParams.get("region") || "eu").toLowerCase();
+      const slug = (u.searchParams.get("slug") || "").toLowerCase();
+      if (!["eu", "us", "kr", "tw"].includes(region)) throw new HttpError(400, "Regione non valida");
+      if (!/^[\p{L}'-]{2,40}$/u.test(slug)) throw new HttpError(400, "Nome personaggio non valido");
+      return json(await getCharacter(region, slug));
+    }
+
+    return json({ app: "BiStrot", actions: ["guides", "bis", "character"] });
+  } catch (e) {
+    const status = e instanceof HttpError ? e.status : 500;
+    console.error(e);
+    return json({ error: (e as Error).message }, status);
+  }
+});

@@ -1,0 +1,443 @@
+// BiStrot - logica del sito.
+// Legge il personaggio (Battle.net, tramite la Edge Function) e la lista BiS
+// (Wowhead, già salvata nel database) e costruisce il piano per completarla.
+
+const API = "https://gnrkfohmrcjuakqyihxx.supabase.co/functions/v1/bistrot";
+const WH = "https://www.wowhead.com/forever"; // sempre la versione Forever!
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+const state = { char: null, guides: [], bis: null };
+
+// ---------------- utilità ----------------
+async function api(params) {
+  const r = await fetch(`${API}?${new URLSearchParams(params)}`);
+  const j = await r.json().catch(() => ({ error: `Errore ${r.status}` }));
+  if (!r.ok || j.error) throw new Error(j.error || `Errore ${r.status}`);
+  return j;
+}
+
+function status(msg, kind = "info") {
+  const el = $("#status");
+  if (!msg) { el.hidden = true; return; }
+  el.hidden = false;
+  el.className = `status ${kind}`;
+  el.innerHTML = msg;
+}
+
+const cap = (s) => String(s || "").replace(/(^|[\s-])\p{L}/gu, (m) => m.toUpperCase());
+
+function whUrl(type, id) { return `${WH}/${type}=${id}`; }
+
+const QUALITY = { POOR: 0, COMMON: 1, UNCOMMON: 2, RARE: 3, EPIC: 4, LEGENDARY: 5, ARTIFACT: 6 };
+
+function link(type, id, name, quality) {
+  const q = quality !== undefined && quality !== null ? ` q${quality}` : "";
+  return `<a class="wh${q}" href="${whUrl(type, id)}" target="_blank" rel="noopener">${esc(name || `${type} ${id}`)}</a>`;
+}
+
+function ent(type, id) {
+  const e = state.bis?.entities?.[type]?.[id];
+  return e || { name: "" };
+}
+
+function entLink(type, id) {
+  const e = ent(type, id);
+  return link(type, id, e.name, type === "item" ? e.quality : undefined);
+}
+
+function icon(id) {
+  const e = ent("item", id);
+  if (!e.icon) return "";
+  return `<img class="icon q${e.quality ?? 1}" src="https://wow.zamimg.com/images/wow/icons/medium/${esc(e.icon)}.jpg" alt="" loading="lazy" width="36" height="36">`;
+}
+
+function money(copper) {
+  const g = Math.floor(copper / 10000), s = Math.floor((copper % 10000) / 100), c = copper % 100;
+  return [g && `<span class="gold">${g}g</span>`, s && `<span class="silver">${s}s</span>`, c && `<span class="copper">${c}c</span>`]
+    .filter(Boolean).join(" ") || "0";
+}
+
+function renderTokens(tokens) {
+  return tokens.map((t) => {
+    switch (t.t) {
+      case "text": return esc(t.v);
+      case "money": return money(t.v);
+      case "currency": return `${t.qty} × ${link("currency", t.id, "valuta")}`;
+      case "itemcost": return `${t.qty} × ${entLink("item", t.id)}`;
+      default: return entLink(t.t, t.id) + (t.qty ? ` ×${t.qty}` : "");
+    }
+  }).join(" ").replace(/\s+([,:)])/g, "$1").replace(/\(\s+/g, "(");
+}
+
+function refreshTooltips() {
+  try { window.$WowheadPower?.refreshLinks(); } catch (_) { /* nulla */ }
+}
+
+// ---------------- slot ----------------
+const SLOT_RULES = [
+  [/off.?hand|offhand|shield|held in/i, "OFF_HAND"],
+  [/main.?hand|weapon|two.?hand|^2h|^1h|staff|mace|sword|dagger|polearm|axe|fist/i, "MAIN_HAND"],
+  [/ranged|wand|idol|libram|totem|relic|bow|gun|crossbow|thrown/i, "RANGED"],
+  [/head|helm/i, "HEAD"],
+  [/neck|amulet/i, "NECK"],
+  [/shoulder/i, "SHOULDER"],
+  [/back|cloak|cape/i, "BACK"],
+  [/chest|robe/i, "CHEST"],
+  [/wrist|bracer/i, "WRIST"],
+  [/hands?$|glove/i, "HANDS"],
+  [/waist|belt/i, "WAIST"],
+  [/legs?$|pants/i, "LEGS"],
+  [/feet|boots?/i, "FEET"],
+  [/ring|finger/i, "FINGER"],
+  [/trinket/i, "TRINKET"],
+];
+const SLOT_IT = {
+  HEAD: "Testa", NECK: "Collo", SHOULDER: "Spalle", BACK: "Mantello", CHEST: "Torso", WRIST: "Polsi",
+  HANDS: "Mani", WAIST: "Cintura", LEGS: "Gambe", FEET: "Piedi", FINGER: "Anello", TRINKET: "Monile",
+  MAIN_HAND: "Mano principale", OFF_HAND: "Mano secondaria", RANGED: "A distanza / Reliquia",
+};
+
+function slotKey(label) {
+  for (const [re, k] of SLOT_RULES) if (re.test(label)) return k;
+  return null;
+}
+
+function equippedBySlot(char) {
+  const m = {};
+  for (const it of char.equipped) {
+    const k = (it.slot || "").replace(/_\d$/, "");
+    (m[k] ||= []).push(it);
+  }
+  return m;
+}
+
+// In quale classifica Wowhead compare un oggetto (BiS / Great / Good...).
+function rankOf(itemId) {
+  for (const g of state.bis.rankings || []) {
+    const hit = g.items.find((x) => x.entity.t === "item" && x.entity.id === itemId);
+    if (hit) return hit.rank;
+  }
+  return null;
+}
+
+// ---------------- analisi ----------------
+function analyse(set, char) {
+  const eq = equippedBySlot(char);
+  const used = new Set();
+  return set.rows.map((row) => {
+    const key = slotKey(row.slot);
+    const worn = key ? (eq[key] || []) : [];
+    const ids = row.alts?.length ? row.alts : (row.entity.t === "item" ? [row.entity.id] : []);
+    const match = worn.find((w) => ids.includes(w.id) && !used.has(`${key}:${w.id}`));
+    if (match) used.add(`${key}:${match.id}`);
+    let status = match ? "ok" : "missing";
+    if (!ids.length) status = "unknown";
+    const current = match ? [match] : worn.filter((w) => !used.has(`${key}:${w.id}`));
+    const currentRank = !match && current[0] ? rankOf(current[0].id) : null;
+    if (status === "missing" && currentRank && !/^bis/i.test(currentRank)) status = "close";
+    return { row, key, status, current, currentRank };
+  });
+}
+
+// Raggruppa i pezzi mancanti in "attività" (istanza, quest, craft, ...).
+function buildPlan(rows) {
+  const acts = new Map();
+  const add = (id, base, piece) => {
+    if (!acts.has(id)) acts.set(id, { ...base, pieces: [] });
+    acts.get(id).pieces.push(piece);
+  };
+  for (const r of rows) {
+    if (r.status === "ok") continue;
+    const srcs = r.row.sources;
+    const kinds = srcs.map((s) => s.kind);
+    const all = srcs.flatMap((s) => s.tokens);
+    const first = srcs[0]?.kind || "other";
+    const zone = all.find((t) => t.t === "zone");
+    const npc = all.find((t) => t.t === "npc");
+    if ((first === "drop" || first === "zonedrop") && zone) {
+      add(`zone:${zone.id}`, { type: "zone", zone: zone.id, title: ent("zone", zone.id).name || "Istanza" }, { r, npc: first === "drop" ? npc?.id : null });
+    } else if (kinds.includes("quest") && all.some((t) => t.t === "quest")) {
+      const q = all.find((t) => t.t === "quest");
+      add(`quest:${q.id}`, { type: "quest", quest: q.id, title: ent("quest", q.id).name || "Quest" }, { r });
+    } else if (first === "quest") {
+      add(`questtext`, { type: "questtext", title: "Catene di quest" }, { r });
+    } else if (first === "craft") {
+      add("craft", { type: "craft", title: "Da craftare" }, { r });
+    } else if (first === "reputation") {
+      const f = all.find((t) => t.t === "faction");
+      add(f ? `rep:${f.id}` : "rep", { type: "rep", title: f ? ent("faction", f.id).name : "Reputazione" }, { r });
+    } else if (first === "vendor" || first === "token") {
+      add("vendor", { type: "vendor", title: "Da comprare o scambiare" }, { r });
+    } else if (first === "drop") {
+      add("drop", { type: "drop", title: "Drop (boss senza istanza indicata)" }, { r, npc: npc?.id });
+    } else {
+      add("other", { type: "other", title: "Altre fonti / da verificare" }, { r });
+    }
+  }
+  const ORDER = { zone: 0, quest: 1, questtext: 2, craft: 3, vendor: 4, drop: 5, rep: 6, other: 7 };
+  return [...acts.values()].sort((a, b) =>
+    (a.type === "other") - (b.type === "other") ||
+    b.pieces.length - a.pieces.length || ORDER[a.type] - ORDER[b.type] || a.title.localeCompare(b.title));
+}
+
+// ---------------- rendering ----------------
+function pieceLine(p) {
+  const { row, current, currentRank } = p.r;
+  const id = row.entity.id;
+  const cur = current.length
+    ? `<span class="now">Ora: ${current.map((c) => link("item", c.id, c.name, QUALITY[c.quality])).join(", ")}${currentRank ? ` <em class="rank">(${esc(currentRank)} su Wowhead)</em>` : ""}</span>`
+    : `<span class="now">Ora: slot vuoto</span>`;
+  return `<div class="piece">
+    ${icon(id)}
+    <div><div><span class="slot">${esc(row.slot)}</span> ${entLink(row.entity.t, id)}</div>${cur}</div>
+  </div>`;
+}
+
+function questChain(qid) {
+  const q = state.bis.quests?.[qid];
+  if (!q) return `<p class="meta">${entLink("quest", qid)} · catena non disponibile, apri la quest su Wowhead.</p>`;
+  const steps = q.series?.length ? q.series : [{ id: q.id, name: q.name, current: true }];
+  const info = [
+    q.start && `Inizia da ${link(q.start.t, q.start.id, q.start.name)}`,
+    q.level && `livello ${q.level}${q.reqLevel ? ` (richiede ${q.reqLevel})` : ""}`,
+    q.side && q.side !== "Both" && `${q.side === "Alliance" ? "Alleanza" : q.side === "Horde" ? "Orda" : q.side}`,
+    q.type && esc(q.type),
+  ].filter(Boolean).join(" · ");
+  return `<ol class="chain">${steps.map((s) =>
+    `<li class="${s.current ? "final" : ""}">${link("quest", s.id, s.name)}${s.current ? ' <span class="tag">dà il pezzo</span>' : ""}</li>`).join("")}</ol>
+    ${info ? `<p class="meta">${info}</p>` : ""}`;
+}
+
+function sourceBlock(r) {
+  return r.row.sources.map((s) => `<div class="src">${renderTokens(s.tokens)}</div>`).join("");
+}
+
+function renderActivity(a, i) {
+  let body = "";
+  if (a.type === "zone") {
+    // pezzi raggruppati per boss
+    const byBoss = new Map();
+    for (const p of a.pieces) {
+      const k = p.npc ? `npc:${p.npc}` : "zona";
+      if (!byBoss.has(k)) byBoss.set(k, []);
+      byBoss.get(k).push(p);
+    }
+    body = [...byBoss.entries()].map(([k, ps]) => `
+      <div class="boss">
+        <h4>${k === "zona" ? "Drop casuale nell'istanza" : entLink("npc", +k.slice(4))}</h4>
+        ${ps.map(pieceLine).join("")}
+      </div>`).join("");
+  } else if (a.type === "quest") {
+    body = a.pieces.map(pieceLine).join("") + questChain(a.quest);
+  } else if (a.type === "craft") {
+    const mats = new Map();
+    body = a.pieces.map((p) => {
+      const toks = p.r.row.sources[0].tokens;
+      const after = toks.slice(toks.findIndex((t) => t.t === "skill" || /:/.test(t.v || "")) + 1);
+      for (const t of after) if (t.t === "item") mats.set(t.id, (mats.get(t.id) || 0) + (t.qty || 1));
+      return `${pieceLine(p)}<div class="src indent">${renderTokens(toks)}</div>`;
+    }).join("");
+    if (mats.size) {
+      body += `<details class="shopping" open><summary>Lista della spesa (${mats.size} materiali)</summary>
+        <ul>${[...mats.entries()].map(([id, n]) => `<li><b>${n}×</b> ${entLink("item", id)}</li>`).join("")}</ul></details>`;
+    }
+  } else {
+    body = a.pieces.map((p) => `${pieceLine(p)}<div class="src indent">${sourceBlock(p.r)}</div>`).join("");
+    if (a.type === "questtext") body += `<p class="meta">Wowhead indica la quest solo a parole: controlla la guida per la catena completa.</p>`;
+  }
+  const title = a.type === "zone" ? entLink("zone", a.zone)
+    : a.type === "quest" ? entLink("quest", a.quest)
+    : a.type === "rep" && a.title ? esc(a.title) : esc(a.title);
+  const TYPE_IT = { zone: "Istanza", quest: "Quest", questtext: "Quest", craft: "Craft", vendor: "Acquisto", rep: "Reputazione", drop: "Drop", other: "Da verificare" };
+  return `<section class="card activity ${a.type}" id="act-${i}">
+    <header><span class="badge">${i + 1}</span><div><p class="kind">${TYPE_IT[a.type]}</p><h3>${title}</h3></div>
+    <span class="count">${a.pieces.length} ${a.pieces.length === 1 ? "pezzo" : "pezzi"}</span></header>
+    ${body}
+  </section>`;
+}
+
+function renderCharacter() {
+  const c = state.char;
+  const armory = `https://worldofwarcraft.blizzard.com/it-it/forever/${c.region}/armory/character/${encodeURIComponent(c.slug)}`;
+  $("#charInfo").innerHTML = `
+    <p class="kind">${esc(c.race || "")} ${esc(c.class || "")} · livello ${esc(c.level)}${c.faction ? ` · ${c.faction === "ALLIANCE" ? "Alleanza" : "Orda"}` : ""}</p>
+    <h2>${esc(c.name)}${c.surname ? ` ${esc(c.surname)}` : ""}</h2>
+    <p class="meta">${c.demo ? "Personaggio inventato: indossa metà del set più economico." : `<a href="${armory}" target="_blank" rel="noopener">Apri sull'armory</a>`}</p>`;
+}
+
+function guideLabel(g) {
+  const v = g.variant ? ` (${cap(g.variant)})` : "";
+  return `${cap(g.spec.replace(/-/g, " "))}${v}`;
+}
+
+function renderPickers(selectedPath, selectedSet) {
+  const cls = (state.char.class || "").toLowerCase().replace(/\s+/g, "-");
+  const mine = state.guides.filter((g) => g.class === cls);
+  const list = mine.length ? mine : state.guides;
+  $("#guide").innerHTML = list.map((g) =>
+    `<option value="${esc(g.path)}"${g.path === selectedPath ? " selected" : ""}>${esc(mine.length ? guideLabel(g) : `${cap(g.class)} · ${guideLabel(g)}`)}</option>`).join("");
+  const sets = state.bis.sets;
+  $("#set").innerHTML = sets.map((s, i) =>
+    `<option value="${i}"${s.name === selectedSet ? " selected" : ""}>${esc(s.name)}</option>`).join("");
+  const saved = new Date(state.bis.savedAt).toLocaleDateString("it-IT", { day: "numeric", month: "long" });
+  $("#guideMeta").innerHTML = `Fonte: <a href="${esc(state.bis.url)}" target="_blank" rel="noopener">${esc(state.bis.title || "guida Wowhead")}</a>
+    ${state.bis.updated ? ` · aggiornata da Wowhead il ${esc(state.bis.updated)}` : ""} · letta da BiStrot il ${saved}`;
+}
+
+function render() {
+  const set = state.bis.sets[+$("#set").value || 0];
+  const rows = analyse(set, state.char);
+  const ok = rows.filter((r) => r.status === "ok").length;
+  const close = rows.filter((r) => r.status === "close").length;
+  const plan = buildPlan(rows);
+
+  $("#summary").innerHTML = `
+    <div class="stat"><b>${ok}/${rows.length}</b><span>pezzi BiS già indossati</span></div>
+    <div class="stat"><b>${rows.length - ok}</b><span>da recuperare</span></div>
+    <div class="stat"><b>${close}</b><span>dove hai già un'alternativa buona</span></div>
+    <div class="stat"><b>${plan.filter((a) => a.type === "zone").length}</b><span>istanze da visitare</span></div>`;
+
+  $("#route").innerHTML = plan.length
+    ? plan.map((a, i) => `<li><a href="#act-${i}">${a.type === "zone" ? esc(ent("zone", a.zone).name || a.title) : esc(a.title)}</a>
+        <span class="meta">${a.pieces.length} ${a.pieces.length === 1 ? "pezzo" : "pezzi"} · ${a.pieces.map((p) => esc(p.r.row.slot)).join(", ")}</span></li>`).join("")
+    : `<li class="done">Hai già tutto il set. Complimenti, chef!</li>`;
+
+  $("#plan").innerHTML = plan.map(renderActivity).join("");
+
+  const LABEL = { ok: "✓ BiS", missing: "Manca", close: "Alternativa", unknown: "?" };
+  $("#slots").innerHTML = `<thead><tr><th>Slot</th><th>BiS</th><th>Indossi</th><th>Stato</th></tr></thead><tbody>${rows.map((r) => `
+    <tr class="${r.status}">
+      <td>${esc(r.row.slot)}</td>
+      <td>${entLink(r.row.entity.t, r.row.entity.id)}</td>
+      <td>${r.current.length ? r.current.map((c) => link("item", c.id, c.name, QUALITY[c.quality])).join("<br>") : "—"}</td>
+      <td><span class="pill ${r.status}">${LABEL[r.status]}${r.status === "close" ? ` · ${esc(r.currentRank)}` : ""}</span></td>
+    </tr>`).join("")}</tbody>`;
+
+  refreshTooltips();
+  saveUrl();
+}
+
+// ---------------- scelta guida / set ----------------
+const TREE_TO_SPEC = { "feral combat": "feral" };
+
+function guessGuide(char) {
+  const cls = (char.class || "").toLowerCase().replace(/\s+/g, "-");
+  const mine = state.guides.filter((g) => g.class === cls);
+  if (!mine.length) return state.guides[0]?.path;
+  const remembered = localStorage.getItem(`bistrot:guide:${char.region}:${char.slug}`);
+  if (remembered && mine.some((g) => g.path === remembered)) return remembered;
+  let spec = (char.activeSpec || "").toLowerCase();
+  if (!spec && char.trees?.length) {
+    const top = [...char.trees].sort((a, b) => b.points - a.points)[0];
+    if (top.points > 0) spec = top.name.toLowerCase();
+  }
+  spec = (TREE_TO_SPEC[spec] || spec).replace(/\s+/g, "-");
+  const hit = mine.find((g) => g.spec === spec && g.variant !== "tank") || mine.find((g) => g.spec === spec);
+  return (hit || mine[0]).path;
+}
+
+function defaultSet(sets) {
+  const i = sets.findIndex((s) => /pre.?raid/i.test(s.name) && !/low|budget|effort/i.test(s.name));
+  if (i >= 0) return i;
+  const j = sets.findIndex((s) => /pre.?raid/i.test(s.name));
+  return j >= 0 ? j : 0;
+}
+
+async function loadGuide(path, setName) {
+  status("Preparo la lista BiS…");
+  state.bis = await api({ action: "bis", path });
+  const idx = setName ? state.bis.sets.findIndex((s) => s.name === setName) : -1;
+  renderPickers(path, state.bis.sets[idx >= 0 ? idx : defaultSet(state.bis.sets)].name);
+  status("");
+  render();
+}
+
+// ---------------- personaggio ----------------
+function parseInput(raw, fallbackRegion) {
+  const s = raw.trim();
+  const m = s.match(/\/forever\/(eu|us|kr|tw)\/armory\/character\/([^/?#]+)/i)
+    || s.match(/armory\/character\/(eu|us|kr|tw)\/([^/?#]+)/i);
+  if (m) return { region: m[1].toLowerCase(), slug: decodeURIComponent(m[2]).toLowerCase() };
+  if (/^https?:/i.test(s)) return null;
+  const parts = s.split(/\s+/).filter(Boolean);
+  if (parts.length === 2) return { region: fallbackRegion, slug: parts.join("-").toLowerCase() };
+  if (parts.length === 1 && parts[0].includes("-")) return { region: fallbackRegion, slug: parts[0].toLowerCase() };
+  return null;
+}
+
+// Personaggio di prova (?demo): Druido con metà del set "economico" addosso.
+const DEMO = {
+  region: "eu", slug: "demo", name: "Personaggio", surname: "di prova", level: 60,
+  class: "Druid", race: "Night Elf", faction: "ALLIANCE", activeSpec: "Restoration", trees: [], equipped: [], demo: true,
+};
+
+function fillDemoGear() {
+  const sets = state.bis.sets;
+  const cheap = sets[sets.length - 1];
+  const seen = {};
+  state.char.equipped = cheap.rows.filter((_, i) => i % 2 === 0).map((r) => {
+    const k = slotKey(r.slot);
+    seen[k] = (seen[k] || 0) + 1;
+    const e = ent("item", r.entity.id);
+    return { slot: k === "FINGER" || k === "TRINKET" ? `${k}_${seen[k]}` : k, id: r.entity.id, name: e.name, quality: Object.keys(QUALITY)[e.quality ?? 1] };
+  }).filter((x) => x.slot);
+}
+
+async function lookup(region, slug, path, setName) {
+  status(`Cerco <b>${esc(slug)}</b> sull'armory…`);
+  $("#result").hidden = true;
+  try {
+    const demo = slug === "demo";
+    const [char, guides] = await Promise.all([
+      demo ? { ...DEMO } : api({ action: "character", region, slug }),
+      state.guides.length ? state.guides : api({ action: "guides" }),
+    ]);
+    state.char = char;
+    state.guides = guides;
+    renderCharacter();
+    if (demo) {
+      state.bis = await api({ action: "bis", path: path || "druid/restoration/bis-gear" });
+      fillDemoGear();
+    }
+    await loadGuide(path || guessGuide(char), setName);
+    $("#result").hidden = false;
+    $("#empty").hidden = true;
+  } catch (e) {
+    status(esc(e.message), "error");
+  }
+}
+
+function saveUrl() {
+  if (!state.char) return;
+  const p = new URLSearchParams({
+    r: state.char.region, c: state.char.slug, g: $("#guide").value,
+    s: state.bis.sets[+$("#set").value || 0].name,
+  });
+  history.replaceState(null, "", `?${p}`);
+}
+
+// ---------------- eventi ----------------
+$("#lookup").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const who = parseInput($("#armory").value, $("#region").value);
+  if (!who) { status("Non riconosco il link. Incolla l'indirizzo dell'armory Forever oppure scrivi <b>Nome Cognome</b>.", "error"); return; }
+  lookup(who.region, who.slug);
+});
+
+$("#guide").addEventListener("change", async () => {
+  localStorage.setItem(`bistrot:guide:${state.char.region}:${state.char.slug}`, $("#guide").value);
+  try { await loadGuide($("#guide").value); } catch (e) { status(esc(e.message), "error"); }
+});
+$("#set").addEventListener("change", render);
+
+// Link condivisibile: ?r=eu&c=nome-cognome&g=druid/restoration/bis-gear&s=...
+const q = new URLSearchParams(location.search);
+if (q.get("c")) {
+  $("#armory").value = q.get("c").replace("-", " ");
+  $("#region").value = q.get("r") || "eu";
+  lookup(q.get("r") || "eu", q.get("c"), q.get("g"), q.get("s"));
+}
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});

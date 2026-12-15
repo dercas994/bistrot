@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>BiStrot · il menù BiS del tuo personaggio</title>
+  <meta name="description" content="Incolla il link dell'armory di WoW Forever: BiStrot ti dice quali pezzi BiS ti mancano e dove andarli a prendere.">
+  <meta name="theme-color" content="#1b1410">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <script>const whTooltips = { colorLinks: true, iconizeLinks: true, renameLinks: false, iconSize: "small" };</script>
+  <script src="https://wow.zamimg.com/js/tooltips.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="brand">
+      <img src="icon.svg" alt="" width="44" height="44">
+      <div>
+        <h1>BiStrot</h1>
+        <p class="tagline">Il menù BiS del tuo personaggio · WoW Forever</p>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="card order">
+      <form id="lookup" autocomplete="off">
+        <label for="armory">Link dell'armory del personaggio</label>
+        <div class="row">
+          <input id="armory" name="armory" type="text" inputmode="url"
+                 placeholder="https://worldofwarcraft.blizzard.com/it-it/forever/eu/armory/character/nome-cognome">
+          <button type="submit">Ordina</button>
+        </div>
+        <p class="hint">Va bene anche solo <b>Nome Cognome</b>: in quel caso scegli la regione.
+          <select id="region" aria-label="Regione">
+            <option value="eu">EU</option><option value="us">US</option>
+            <option value="kr">KR</option><option value="tw">TW</option>
+          </select>
+        </p>
+      </form>
+    </section>
+
+    <div id="status" class="status" role="status" hidden></div>
+
+    <section id="result" hidden>
+      <div class="card hero">
+        <div id="charInfo"></div>
+        <div class="pickers">
+          <label>Specializzazione
+            <select id="guide"></select>
+          </label>
+          <label>Lista BiS
+            <select id="set"></select>
+          </label>
+        </div>
+        <p id="guideMeta" class="meta"></p>
+      </div>
+
+      <div id="summary" class="summary"></div>
+
+      <section class="card">
+        <h2>Il percorso consigliato</h2>
+        <p class="meta">Prima le attività che ti danno più pezzi in un colpo solo.</p>
+        <ol id="route" class="route"></ol>
+      </section>
+
+      <div id="plan"></div>
+
+      <section class="card">
+        <h2>Pezzo per pezzo</h2>
+        <div class="table-wrap"><table id="slots" class="slots"></table></div>
+      </section>
+    </section>
+
+    <section id="empty" class="card welcome">
+      <h2>Come funziona</h2>
+      <ol>
+        <li>Apri il tuo personaggio sull'<a href="https://worldofwarcraft.blizzard.com/it-it/game/armory" target="_blank" rel="noopener">armory di Blizzard</a> (versione <b>Forever</b>) e copia il link.</li>
+        <li>Incollalo qui sopra: BiStrot legge cosa indossi e lo confronta con le liste BiS di Wowhead.</li>
+        <li>Ti dice quali istanze fare per prime, quali quest (con tutta la catena), cosa craftare e con quali materiali.</li>
+      </ol>
+      <p class="meta">I BiS vengono dalle guide di <a href="https://www.wowhead.com/forever/guides/classes" target="_blank" rel="noopener">Wowhead · WoW Forever</a>. Passa sopra a un oggetto per vederne il tooltip.</p>
+      <p><a class="demo" href="?r=eu&amp;c=demo">Prova con un personaggio di esempio →</a></p>
+    </section>
+  </main>
+
+  <footer>
+    <p>BiStrot è un progetto personale, non affiliato a Blizzard né a Wowhead. Dati BiS: <a href="https://www.wowhead.com/forever" target="_blank" rel="noopener">Wowhead</a>.</p>
+  </footer>
+
+  <script src="app.js" type="module"></script>
+</body>
+</html>
