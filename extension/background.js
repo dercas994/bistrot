@@ -36,11 +36,13 @@ function pageStart(token, api) {
       if (!paths.length) throw new Error("Non trovo le guide su Wowhead (pagina cambiata o verifica anti-bot)");
       p.total = paths.length;
       const quests = new Set();
+      const items = new Set();
       for (const path of paths) {
         p.step = `Guida ${path.replace(/\/bis-gear-?/, " ").replace("/", " ")}`;
         const html = await fetch(`${WH}/guide/classes/${path}`).then((r) => r.text());
         const j = await send(`${api}?action=upload-guide&path=${encodeURIComponent(path)}`, html);
-        if (j.error) p.log.push(`${path}: ${j.error}`); else j.quests.forEach((q) => quests.add(q));
+        if (j.error) p.log.push(`${path}: ${j.error}`);
+        else { j.quests.forEach((q) => quests.add(q)); (j.items || []).forEach((it) => items.add(it)); }
         p.current++;
         await pause(500);
         // guida "Enchants & Consumables" della stessa specializzazione
@@ -54,6 +56,16 @@ function pageStart(token, api) {
           p.current++;
           await pause(500);
         }
+      }
+      // oggetti-fonte (casse, token): da quali quest arrivano
+      p.total += items.size;
+      for (const id of items) {
+        p.step = `Fonte oggetto ${id}`;
+        const html = await fetch(`${WH}/item=${id}`).then((r) => r.text());
+        const j = await send(`${api}?action=upload-item&id=${id}`, html);
+        if (j.error) p.log.push(`oggetto ${id}: ${j.error}`); else (j.quests || []).forEach((q) => quests.add(q));
+        p.current++;
+        await pause(400);
       }
       p.total += quests.size;
       for (const id of quests) {

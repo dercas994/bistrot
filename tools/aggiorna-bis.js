@@ -35,6 +35,7 @@ async function aggiornaBisRun(token, opts) {
 
   // 2. Guide.
   const quests = new Set();
+  const items = new Set();
   for (const path of only) {
     prog.step = `guida ${path}`;
     const html = await fetch(`${WH}/guide/classes/${path}`).then((r) => r.text());
@@ -42,7 +43,7 @@ async function aggiornaBisRun(token, opts) {
       method: "POST", headers: { "x-upload-token": token, "content-type": "text/plain" }, body: html,
     }).then((r) => r.json());
     if (r.error) log.push(`ERRORE ${path}: ${r.error}`);
-    else { log.push(`${path}: ${r.sets.join(", ")}`); r.quests.forEach((q) => quests.add(q)); }
+    else { log.push(`${path}: ${r.sets.join(", ")}`); r.quests.forEach((q) => quests.add(q)); (r.items || []).forEach((it) => items.add(it)); }
     await pause(opts.delay ?? 600);
     const nav = html.replace(/\\\//g, "/").match(/nav-item=(guide\/classes\/[^\s\]"\\]*(?:consumable|enchant)[^\s\]"\\]*)/i);
     if (nav) {
@@ -54,6 +55,17 @@ async function aggiornaBisRun(token, opts) {
       if (c.error) log.push(`ERRORE consumabili ${path}: ${c.error}`);
       await pause(opts.delay ?? 600);
     }
+  }
+
+  // Oggetti-fonte (casse, token): da quali quest arrivano.
+  for (const id of items) {
+    prog.step = `oggetto ${id}`;
+    const html = await fetch(`${WH}/item=${id}`).then((r) => r.text());
+    const r = await fetch(`${API}?action=upload-item&id=${id}`, {
+      method: "POST", headers: { "x-upload-token": token, "content-type": "text/plain" }, body: html,
+    }).then((r) => r.json());
+    if (r.error) log.push(`ERRORE oggetto ${id}: ${r.error}`); else (r.quests || []).forEach((q) => quests.add(q));
+    await pause(opts.delay ?? 600);
   }
 
   // 3. Quest (per ricostruire le catene).

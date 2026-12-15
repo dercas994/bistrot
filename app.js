@@ -169,6 +169,12 @@ function analyse(set, char) {
   });
 }
 
+// Quest nella versione della fazione del personaggio (1 = Alleanza, 2 = Orda, 3 = entrambe).
+function pickSide(list) {
+  const pref = state.char?.faction === "ALLIANCE" ? 1 : state.char?.faction === "HORDE" ? 2 : null;
+  return list.find((q) => q.side === pref) || list.find((q) => q.side === 3) || list[0];
+}
+
 // Raggruppa i pezzi mancanti in "attività" (istanza, quest, craft, ...).
 function buildPlan(rows) {
   const acts = new Map();
@@ -184,7 +190,20 @@ function buildPlan(rows) {
     const first = kinds.includes("craft") ? "craft" : (srcs[0]?.kind || "other");
     const zone = all.find((t) => t.t === "zone");
     const npc = all.find((t) => t.t === "npc");
-    if ((first === "drop" || first === "zonedrop") && zone) {
+    // Fonte = un altro oggetto (cassa, token): se è la ricompensa di una quest, la tappa è quella quest.
+    const boxId = (() => {
+      for (const s of srcs) {
+        if (s.kind === "craft") continue;
+        const f = s.tokens.find((t) => t.t !== "text");
+        if (f?.t === "item") return f.id;
+      }
+      return null;
+    })();
+    const box = boxId && state.bis.items?.[boxId];
+    const rq = box?.rewardFrom?.length ? pickSide(box.rewardFrom) : null;
+    if (rq && first !== "craft") {
+      add(`quest:${rq.id}`, { type: "quest", quest: rq.id, title: rq.name, box: boxId }, { r });
+    } else if ((first === "drop" || first === "zonedrop") && zone) {
       add(`zone:${zone.id}`, { type: "zone", zone: zone.id, title: ent("zone", zone.id).name || "Istanza" }, { r, npc: first === "drop" ? npc?.id : null });
     } else if (kinds.includes("quest") && all.some((t) => t.t === "quest")) {
       const q = all.find((t) => t.t === "quest");
@@ -302,6 +321,12 @@ function renderStep(a, i) {
       [...byBoss.entries()].map(([k, ps]) => `<div class="sub">
         <p class="sub-title">${k === "zona" ? "Drop casuale nell'istanza" : `Boss: ${entLink("npc", +k.slice(4))}`}</p>
         ${ps.map((p) => pieceRow(p)).join("")}</div>`).join("");
+  } else if (a.type === "quest" && a.box) {
+    body = `<p class="muted small">Ricompensa della catena: ${entLink("item", a.box)}, che contiene i pezzi qui sotto.</p>` +
+      a.pieces.map((p) => {
+        const alt = p.r.row.sources.slice(1).map((s) => renderTokens(s.tokens)).join(" · ");
+        return pieceRow(p, alt ? `<div><span class="muted">Wowhead indica anche:</span> ${alt}</div>` : "");
+      }).join("") + questChain(a.quest);
   } else if (a.type === "quest") {
     body = a.pieces.map((p) => pieceRow(p)).join("") + questChain(a.quest);
   } else if (a.type === "craft") {

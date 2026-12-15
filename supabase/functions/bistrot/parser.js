@@ -412,3 +412,46 @@ export function consumablesPathOf(html) {
   const m = md.match(/\[nav-item=(guide\/classes\/[^\s\]]*(?:consumable|enchant)[^\s\]]*)/i);
   return m ? m[1] : null;
 }
+
+// ---------- oggetti usati come fonte (casse, token, pacchetti) ----------
+// Oggetti che compaiono come fonte di un pezzo (non i materiali dei craft).
+export function tokenItemsOf(guide) {
+  const ids = new Set();
+  for (const s of guide.sets) for (const r of s.rows) for (const src of r.sources) {
+    if (src.kind === "craft") continue;
+    const first = src.tokens.find((t) => t.t !== "text");
+    if (first?.t === "item") ids.add(first.id);
+  }
+  return [...ids];
+}
+
+function readJsonArray(text, start) {
+  let depth = 0, i = start, inStr = false;
+  for (; i < text.length; i++) {
+    const c = text[i];
+    if (inStr) { if (c === "\\") { i++; continue; } if (c === '"') inStr = false; continue; }
+    if (c === '"') inStr = true;
+    else if (c === "[" || c === "{") depth++;
+    else if (c === "]" || c === "}") { depth--; if (depth === 0) break; }
+  }
+  return JSON.parse(text.slice(start, i + 1));
+}
+
+function listview(html, tab) {
+  const i = html.indexOf(`id: '${tab}'`);
+  if (i < 0) return [];
+  const d = html.indexOf("data:", i);
+  const next = html.indexOf("new Listview", i);
+  if (d < 0 || (next > 0 && d > next)) return [];
+  try { return readJsonArray(html, html.indexOf("[", d)); } catch { return []; }
+}
+
+// Pagina di un oggetto: da quali quest è ricompensa, chi lo vende, in cosa è contenuto.
+export function parseItemPage(html, id) {
+  const name = decode((html.match(/<h1[^>]*>([^<]+)<\/h1>/) || [])[1] || "");
+  const rewardFrom = listview(html, "reward-from-q").map((q) => ({ id: q.id, name: q.name, side: q.side ?? 3, level: q.level ?? null, reqLevel: q.reqlevel ?? null }));
+  const soldBy = listview(html, "sold-by").map((n) => ({ id: n.id, name: n.name, react: n.react ?? null }));
+  const containedIn = listview(html, "contained-in-item").map((n) => ({ id: n.id, name: n.name }));
+  const droppedBy = listview(html, "dropped-by").slice(0, 10).map((n) => ({ id: n.id, name: n.name }));
+  return { id, name, rewardFrom, soldBy, containedIn, droppedBy };
+}
