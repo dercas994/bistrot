@@ -100,7 +100,14 @@ async function uploadQuest(id: number, html: string) {
 let token: { value: string; exp: number } | null = null;
 async function bnetToken() {
   if (token && Date.now() < token.exp) return token.value;
-  const id = Deno.env.get("BLIZZARD_CLIENT_ID"), secret = Deno.env.get("BLIZZARD_CLIENT_SECRET");
+  // Credenziali: segreti della funzione oppure tabella protetta bistrot.config.
+  let id = Deno.env.get("BLIZZARD_CLIENT_ID"), secret = Deno.env.get("BLIZZARD_CLIENT_SECRET");
+  if (!id || !secret) {
+    const rows = await sql`select key, value from bistrot.config where key like 'BLIZZARD_%'`;
+    const cfg = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+    id = cfg.BLIZZARD_CLIENT_ID;
+    secret = cfg.BLIZZARD_CLIENT_SECRET;
+  }
   if (!id || !secret) throw new HttpError(503, "Credenziali Battle.net non ancora configurate");
   const r = await fetch("https://oauth.battle.net/token", {
     method: "POST",
