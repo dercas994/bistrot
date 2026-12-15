@@ -6,12 +6,26 @@
 // analizza e le salva. Serve un gettone temporaneo (tabella bistrot.upload_tokens).
 //
 // Uso: incollare nella console, poi   await aggiornaBis("GETTONE")
+// Oppure in background:  aggiornaBis("GETTONE");  e controllare  window.__bistrot
+// ({ done, step, log }) finché done è true.
 
 async function aggiornaBis(token, opts = {}) {
+  try {
+    return await aggiornaBisRun(token, opts);
+  } catch (e) {
+    window.__bistrot?.log.push(`ERRORE: ${e.message}`);
+    return (window.__bistrot?.log || []).join("\n");
+  } finally {
+    if (window.__bistrot) { window.__bistrot.done = true; }
+  }
+}
+
+async function aggiornaBisRun(token, opts) {
   const API = opts.api || "https://gnrkfohmrcjuakqyihxx.supabase.co/functions/v1/bistrot";
   const WH = "https://www.wowhead.com/forever";
   const pause = (ms) => new Promise((r) => setTimeout(r, ms));
   const log = [];
+  const prog = (window.__bistrot = { done: false, step: "inizio", log });
 
   // 1. Elenco delle guide BiS dalla pagina delle classi.
   const idx = (await fetch(`${WH}/guides/classes`).then((r) => r.text())).replace(/\\\//g, "/");
@@ -22,6 +36,7 @@ async function aggiornaBis(token, opts = {}) {
   // 2. Guide.
   const quests = new Set();
   for (const path of only) {
+    prog.step = `guida ${path}`;
     const html = await fetch(`${WH}/guide/classes/${path}`).then((r) => r.text());
     const r = await fetch(`${API}?action=upload-guide&path=${encodeURIComponent(path)}`, {
       method: "POST", headers: { "x-upload-token": token, "content-type": "text/plain" }, body: html,
@@ -34,6 +49,7 @@ async function aggiornaBis(token, opts = {}) {
   // 3. Quest (per ricostruire le catene).
   let ok = 0;
   for (const id of quests) {
+    prog.step = `quest ${id}`;
     const html = await fetch(`${WH}/quest=${id}`).then((r) => r.text());
     const r = await fetch(`${API}?action=upload-quest&id=${id}`, {
       method: "POST", headers: { "x-upload-token": token, "content-type": "text/plain" }, body: html,
@@ -42,5 +58,9 @@ async function aggiornaBis(token, opts = {}) {
     await pause(opts.delay ?? 600);
   }
   log.push(`Quest salvate: ${ok}/${quests.size}`);
+  prog.done = true;
+  prog.step = "finito";
   return log.join("\n");
 }
+
+window.aggiornaBis = aggiornaBis;
