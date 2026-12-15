@@ -33,9 +33,10 @@ function whUrl(type, id) { return `${WH}/${type}=${id}`; }
 
 const QUALITY = { POOR: 0, COMMON: 1, UNCOMMON: 2, RARE: 3, EPIC: 4, LEGENDARY: 5, ARTIFACT: 6 };
 
-function link(type, id, name, quality) {
+function link(type, id, name, quality, noIcon = false) {
   const q = quality !== undefined && quality !== null ? ` q${quality}` : "";
-  return `<a class="wh${q}" href="${whUrl(type, id)}" target="_blank" rel="noopener">${esc(name || `${type} ${id}`)}</a>`;
+  const ni = noIcon ? ' data-wh-icon-added="true"' : "";
+  return `<a class="wh${q}" href="${whUrl(type, id)}" target="_blank" rel="noopener"${ni}>${esc(name || `${type} ${id}`)}</a>`;
 }
 
 function ent(type, id) {
@@ -43,9 +44,9 @@ function ent(type, id) {
   return e || { name: "" };
 }
 
-function entLink(type, id) {
+function entLink(type, id, noIcon = false) {
   const e = ent(type, id);
-  return link(type, id, e.name, type === "item" ? e.quality : undefined);
+  return link(type, id, e.name, type === "item" ? e.quality : undefined, noIcon);
 }
 
 function icon(id) {
@@ -220,7 +221,7 @@ function pieceRow(p, extra = "") {
   return `<div class="piece" id="piece-${r.idx}">
     ${icon(r.row.entity.id) || '<span class="icon ph"></span>'}
     <div class="piece-main">
-      <div class="piece-title">${entLink(r.row.entity.t, r.row.entity.id)} <span class="chip">${esc(slotName(r))}</span></div>
+      <div class="piece-title">${entLink(r.row.entity.t, r.row.entity.id, true)} <span class="chip">${esc(slotName(r))}</span></div>
       <div class="piece-now">${nowText(r)}</div>
       ${extra ? `<div class="piece-src">${extra}</div>` : ""}
     </div>
@@ -251,6 +252,15 @@ function sourceBlock(r, kinds) {
 function stepTitle(a) {
   if (a.type === "zone") return ent("zone", a.zone).name || a.title;
   if (a.type === "quest") return ent("quest", a.quest).name || a.title;
+  if (a.type === "craft") {
+    const profs = new Set();
+    for (const p of a.pieces) for (const s of p.r.row.sources) for (const t of s.tokens) {
+      if (t.t === "skill") profs.add(ent("skill", t.id).name);
+      if (t.t === "text") (t.v.match(/tailoring|leatherworking|blacksmithing|engineering|enchanting|alchemy|jewelcrafting/gi) || []).forEach((m) => profs.add(cap(m.toLowerCase())));
+    }
+    profs.delete("");
+    return profs.size ? [...profs].join(" · ") : a.title;
+  }
   return a.title;
 }
 
