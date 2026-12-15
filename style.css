@@ -381,3 +381,18 @@ tr.e-skip td, tr.e-na td { opacity: .55; }
 .fullbuild summary { cursor: pointer; font-weight: 600; }
 .tlist .you { font-size: .75rem; color: var(--amber); border: 1px solid #5a4217; border-radius: 999px; padding: 0 6px; white-space: nowrap; }
 @media (max-width: 640px) { .tchanges { grid-template-columns: 1fr; } }
+
+/* incantamenti come schede */
+#enchView > *, #talView > *, #raidView > * { min-width: 0; }
+.ench-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; margin-top: 10px; }
+.ench { background: #1c150f; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: grid; gap: 5px; min-width: 0; }
+.ench-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.ench-head b { font: 700 1rem Fraunces, serif; }
+.ench-line { display: grid; grid-template-columns: 96px 1fr; gap: 8px; font-size: .88rem; align-items: baseline; }
+.ench-line .lbl { color: var(--muted); font-size: .76rem; text-transform: uppercase; letter-spacing: .04em; }
+.ench-line > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.ench.e-none, .ench.e-empty { border-color: #5a2a24; }
+.ench.e-other { border-color: #5a4217; }
+.ench.e-ok, .ench.e-alt { border-color: #2f5a32; }
+.ench.e-skip, .ench.e-na { opacity: .55; }
+@media (max-width: 640px) { .ench-list { grid-template-columns: 1fr; } .ench-line { grid-template-columns: 84px 1fr; } }

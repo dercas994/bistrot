@@ -827,8 +827,9 @@ function renderEnchants() {
   const PILL = { ok: "✓ Consigliato", alt: "~ Alternativa", other: "Diverso", none: "Manca", empty: "Slot vuoto", skip: "Non serve", na: "—" };
   let tot = 0, good = 0;
   const body = secs.map((s, si) => {
+    const ORDER = { none: 0, other: 1, alt: 2, empty: 3, ok: 4, skip: 5, na: 6 };
     const blocks = s.blocks.filter((b) => b.table).map((b) => {
-      const rows = b.table.rows.map((r) => {
+      const items = b.table.rows.map((r) => {
         const label = r[0].filter((t) => t.t === "text").map((t) => t.v).join(" ") || (r[0][0]?.id ? ent(r[0][0].t, r[0][0].id).name : "");
         const key = slotKey(label);
         const recs = r.slice(1).flatMap((cell) => cell.filter((t) => t.t === "spell" || t.t === "item"));
@@ -849,16 +850,27 @@ function renderEnchants() {
           cur = ench.map((e) => esc(e.sourceName || e.text)).join(", ");
         }
         if (si === 0 && ["ok", "alt", "other", "none"].includes(st)) { tot++; if (st === "ok" || st === "alt") good++; }
-        const curCell = st === "none" ? `<span class="muted">nessun incantamento</span>`
+        const curText = st === "none" ? `<span class="muted">nessun incantamento</span>`
           : st === "empty" ? `<span class="muted">slot vuoto</span>`
           : st === "skip" ? `<span class="muted">${key === "OFF_HAND" ? "usi un'arma a due mani" : "non è il tuo tipo di arma"}</span>`
           : cur || `<span class="muted">—</span>`;
-        return `<tr class="e-${st}"><td>${renderTokens(r[0])}</td>${r.slice(1).map((cell) => `<td>${renderTokens(cell)}</td>`).join("")}
-          <td>${curCell}</td><td><span class="pill ${st}">${PILL[st]}</span></td></tr>`;
-      }).join("");
+        // prima colonna dopo lo slot = consigliato; le altre con la loro intestazione
+        const extra = r.slice(2).map((cell, ci) => {
+          const txt = renderTokens(cell);
+          if (!cell.length || !txt.trim()) return "";
+          return `<div class="ench-line"><span class="lbl">${esc(b.table.head[ci + 2] || "")}</span><span>${txt}</span></div>`;
+        }).join("");
+        const slotName = key ? (SLOT_IT[key] + (/2h|two/i.test(label) ? " (2 mani)" : /1h|one/i.test(label) ? " (1 mano)" : "")) : label;
+        const html = `<div class="ench e-${st}">
+          <div class="ench-head"><b>${esc(slotName)}</b><span class="pill ${st}">${PILL[st]}</span></div>
+          <div class="ench-line"><span class="lbl">Consigliato</span><span>${renderTokens(r[1] || [])}</span></div>
+          ${extra}
+          ${st === "na" ? "" : `<div class="ench-line"><span class="lbl">Sul tuo pezzo</span><span>${curText}</span></div>`}
+        </div>`;
+        return { st, html };
+      }).sort((x, y) => ORDER[x.st] - ORDER[y.st]);
       const h = b.heading ? `<h3>${esc(b.heading)}</h3>` : "";
-      return `${h}<div class="table-wrap"><table><thead><tr>${b.table.head.map((x) => `<th>${esc(x)}</th>`).join("")}<th>Sul tuo pezzo</th><th></th></tr></thead>
-        <tbody>${rows}</tbody></table></div>`;
+      return `${h}<div class="ench-list">${items.map((x) => x.html).join("")}</div>`;
     }).join("");
     if (!blocks) return "";
     return `<section class="card raid"><p class="kind">Incantamenti</p><h2>${esc(s.title)}</h2>${blocks}</section>`;
