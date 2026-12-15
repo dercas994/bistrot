@@ -1204,12 +1204,12 @@ function renderStats() {
     }
     const cmp = keys.length && (m || b) ? `<div class="cmp"><span>Dai pezzi: <b>${Math.round(m)}</b> · col set BiS: <b>${Math.round(b)}</b></span>
       ${pct !== null ? `<div class="rbar${pct >= 90 ? " done" : ""}"><i style="width:${pct}%"></i></div>` : ""}</div>` : "";
-    return { i, it, pct, html: `<li class="prio">
+    return { i, it, pct, big: b >= 20, html: `<li class="prio">
       <span class="num">${i + 1}</span>
       <div class="prio-main"><b>${esc(it.text)}</b>${it.stat ? ` <span class="muted small">${esc(STAT_IT[it.stat] || "")}</span>` : ""}${capHtml}${cmp}</div></li>` };
   });
   // dove sei più indietro: tra le prime 5 voci con confronto
-  const weak = rows.slice(0, 6).filter((r) => r.pct !== null && r.pct < 75).sort((a, b) => a.pct - b.pct).slice(0, 2);
+  const weak = rows.slice(0, 6).filter((r) => r.pct !== null && r.pct < 75 && r.big).sort((a, b) => a.pct - b.pct).slice(0, 2);
   const weakHtml = weak.length
     ? `<p class="weak">⚠️ Dove sei più indietro: ${weak.map((r) => `<b>${esc(r.it.text)}</b> (${r.pct}% del set BiS)`).join(", ")}.</p>` : "";
   const chips = sp.lists.length > 1 ? `<div class="builds">${sp.lists.map((l, i) => `<button type="button" class="build${l === list ? " on" : ""}" data-prio="${i}"><b>${esc(l.name)}</b><span>${l.items.length} voci</span></button>`).join("")}</div>` : "";
