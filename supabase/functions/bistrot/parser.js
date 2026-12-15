@@ -62,6 +62,10 @@ export function extractEntities(html) {
       if (v.quality !== undefined) e.quality = v.quality;
       if (v.jsonequip && v.jsonequip.slotbak) e.inv = v.jsonequip.slotbak;
       if (v.jsonequip && v.jsonequip.reqlevel) e.reqlevel = v.jsonequip.reqlevel;
+      if (v.jsonequip && type === "item") {
+        const st = itemStats(v.jsonequip);
+        if (Object.keys(st).length) e.stats = st;
+      }
       out[type][id] = { ...(out[type][id] || {}), ...e };
     }
   }
@@ -526,4 +530,88 @@ export function diffGuides(oldG, newG) {
   }
   for (const name of oldSets.keys()) if (!newSets.has(name)) out.push({ set: name, kind: "set_removed" });
   return out;
+}
+
+
+// ---------- statistiche ----------
+// Chiavi comuni: str agi sta int spi sp heal spelldmg crit hit haste mp5 ap def dodge exp splpen
+const WH_STAT = {
+  str: "str", agi: "agi", sta: "sta", int: "int", spi: "spi",
+  splpwr: "sp", splheal: "heal", spldmg: "spelldmg",
+  critstrkrtng: "crit", hitrtng: "hit", hastertng: "haste", manargn: "mp5",
+  atkpwr: "ap", rgdatkpwr: "ap", feratkpwr: "ap", defrtng: "def", dodgertng: "dodge", exprtng: "exp", splpen: "splpen",
+};
+const PCT_TO_RATING = { mlecritstrkpct: ["crit", 14], rgdcritstrkpct: ["crit", 14], splcritstrkpct: ["crit", 14], mlehitpct: ["hit", 10], rgdhitpct: ["hit", 10], splhitpct: ["hit", 8] };
+
+export function itemStats(je) {
+  const out = {};
+  const add = (k, v) => { if (v) out[k] = (out[k] || 0) + v; };
+  for (const [k, v] of Object.entries(je || {})) {
+    if (typeof v !== "number") continue;
+    if (WH_STAT[k]) add(WH_STAT[k], v);
+    else if (PCT_TO_RATING[k]) {
+      const [key, mult] = PCT_TO_RATING[k];
+      // per lo stesso effetto Wowhead mette sia mischia che distanza: conta una volta sola
+      if (k === "rgdcritstrkpct" && je.mlecritstrkpct) continue;
+      if (k === "rgdhitpct" && je.mlehitpct) continue;
+      add(key, v * mult);
+    }
+  }
+  return out;
+}
+
+// Guida "Stat Priority": elenchi numerati di statistiche, ognuno con nome (scheda/titolo
+// che lo precede) e voci con l'eventuale cap ("Hit until 17%", "Defense until 440",
+// "Hit (8%) — Melee Cap", "Defense after 440").
+export function parseStatPriority(html) {
+  const md = extractMarkup(html);
+  const title = decode((html.match(/<h1[^>]*>([^<]+)<\/h1>/) || [])[1] || "");
+  const updated = (html.match(/class="date-tip"[^>]*>\s*([\d/]+)/) || [])[1] || null;
+  const labels = [];
+  for (const m of md.matchAll(/\[tab\s+name=(?:"([^"]*)"|([^\]]+))[^\]]*\]/gi)) labels.push({ at: m.index, text: m[1] ?? m[2] });
+  for (const m of md.matchAll(/\[(h2|h3|minor-heading|b)([^\]]*)\]([\s\S]*?)\[\/\1\]/gi)) {
+    const toc = attr(m[2], "toc");
+    labels.push({ at: m.index, text: toc && toc !== "false" ? toc : cleanText(m[3]) });
+  }
+  labels.sort((a, b) => a.at - b.at);
+  const lists = [];
+  for (const l of findBlocks(md, "ol")) {
+    const raw = findBlocks(l.inner, "li").map((li) => cleanText(li.inner.replace(/\[(spell|item)=\d+[^\]]*\]/g, " ").replace(/\[[^\]]*\]/g, " ")));
+    const items = raw.filter(Boolean).map(parsePriorityItem);
+    if (items.length < 3 || items.length > 20) continue;
+    if (items.filter((x) => x.stat).length < Math.ceil(items.length / 2)) continue; // non è una lista di statistiche
+    const near = labels.filter((x) => x.at < l.start).pop();
+    let name = (near?.text || "").replace(/\s+(in|for)\s+(wow|forever).*$/i, "").trim() || `Priorità ${lists.length + 1}`;
+    if (lists.some((x) => x.name === name)) name = `${name} (${lists.length + 1})`;
+    lists.push({ name, items });
+  }
+  return { title, updated, lists, order: lists[0]?.items.map((x) => x.text) || [] };
+}
+
+const STAT_WORDS = [
+  [/weapon skill/i, "wskill"], [/expertise/i, "exp"], [/defen[cs]e/i, "def"], [/block value/i, "blockval"], [/block/i, "block"],
+  [/parry/i, "parry"], [/dodge/i, "dodge"], [/avoidance/i, "avoid"], [/armor|armour/i, "armor"],
+  [/healing|spell healing|bonus healing/i, "heal"], [/spell (power|damage)|damage \(|\bsp\b|spell dmg/i, "sp"],
+  [/hit/i, "hit"], [/crit/i, "crit"], [/haste/i, "haste"], [/mp5|mana per 5|mana regen/i, "mp5"],
+  [/penetration|piercing/i, "splpen"], [/attack power/i, "ap"],
+  [/strength/i, "str"], [/agility/i, "agi"], [/stamina/i, "sta"], [/intellect/i, "int"], [/spirit/i, "spi"],
+];
+
+export function parsePriorityItem(text) {
+  const parts = text.split(/\s*\/\s*|\s+and\s+/);
+  const stats = [...new Set(parts.map((p) => (STAT_WORDS.find(([re]) => re.test(p)) || [])[1]).filter(Boolean))];
+  const stat = stats[0] || null;
+  const after = /\bafter\b|\bpast\b|\babove\b|>\s*\d/i.test(text);
+  const num = text.match(/(\d+(?:[.,]\d+)?)\s*(%)?/);
+  let cap = null;
+  if (num && /until|cap|before|<|\(|after|past|above|>/i.test(text)) {
+    cap = { value: parseFloat(num[1].replace(",", ".")), unit: num[2] ? "%" : "skill" };
+  }
+  return { text, stat, stats, cap, after };
+}
+
+export function statPriorityPathOf(html) {
+  const md = extractMarkup(html);
+  const m = md.match(/\[nav-item=(guide\/classes\/[^\s\]]*stat[^\s\]]*)/i);
+  return m ? m[1] : null;
 }

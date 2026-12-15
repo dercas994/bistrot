@@ -11,13 +11,14 @@
 //   POST ?action=upload-item&id=...      corpo = HTML della pagina di un oggetto-fonte (cassa, token)
 //   POST ?action=upload-talents&path=<guida BiS>&src=<guida talenti>  corpo = HTML
 //   POST ?action=upload-talent-trees&class=druid   corpo = JSON alberi (dal calcolatore Wowhead)
+//   POST ?action=upload-stats&path=<guida BiS>&src=<guida stat priority>  corpo = HTML
 //   POST ?action=upload-consumables&path=<guida BiS>&src=<guida enchants>  corpo = HTML
 //
 // Wowhead non accetta richieste dai server: le pagine le legge un browser vero
 // e le invia qui, dove vengono analizzate e salvate nello schema "bistrot".
 
 import postgres from "npm:postgres@3.4.5";
-import { diffGuides, isChallenge, parseConsumables, parseGuide, parseItemPage, parseQuest, parseTalentGuide, questIdsOf, tokenItemsOf } from "./parser.js";
+import { diffGuides, isChallenge, parseConsumables, parseGuide, parseItemPage, parseQuest, parseStatPriority, parseTalentGuide, questIdsOf, tokenItemsOf } from "./parser.js";
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { max: 2, prepare: false });
 
@@ -79,10 +80,12 @@ async function getBis(path: string) {
   const [tt] = await sql`select data, updated_at from bistrot.talent_trees where class = ${describe(path).class}`;
   const talentBuilds = tb ? { ...tb.data, url: tb.url, savedAt: tb.updated_at } : null;
   const talentTrees = tt ? tt.data : null;
+  const [spri] = await sql`select data, url from bistrot.stat_priority where path = ${path}`;
+  const statPriority = spri ? { ...spri.data, url: spri.url } : null;
   const changes = await sql`
     select id, set_name as set, slot, kind, from_item as "from", to_item as "to", at
     from bistrot.guide_changes where path = ${path} and at > now() - interval '30 days' order by at desc, id limit 60`;
-  return { ...describe(path), ...g.data, savedAt: g.updated_at, quests, items, consumables, talentBuilds, talentTrees, changes };
+  return { ...describe(path), ...g.data, savedAt: g.updated_at, quests, items, consumables, talentBuilds, talentTrees, changes, statPriority };
 }
 
 // ---------- caricamento dal browser ----------
@@ -166,6 +169,16 @@ async function uploadTalentTrees(cls: string, body: string) {
   return { class: cls, talents: clean.trees.map((t: any) => t.talents.length) };
 }
 
+async function uploadStats(path: string, src: string, html: string) {
+  const sp = parseStatPriority(html);
+  if (!sp.order.length) throw new HttpError(422, "Priorità delle statistiche non trovata");
+  const url = `https://www.wowhead.com/forever/${src}`;
+  await sql`
+    insert into bistrot.stat_priority (path, url, data, updated_at) values (${path}, ${url}, ${sql.json(sp)}, now())
+    on conflict (path) do update set url = excluded.url, data = excluded.data, updated_at = now()`;
+  return { path, order: sp.order };
+}
+
 async function uploadQuest(id: number, html: string) {
   const q = parseQuest(html, id);
   if (!q.name) throw new HttpError(422, "Pagina quest non riconosciuta");
@@ -211,6 +224,21 @@ async function bnet(region: string, path: string, optional = false) {
   throw new HttpError(502, `Battle.net ha risposto ${r.status}`);
 }
 
+// Statistiche del personaggio (forma variabile tra versioni del gioco: prendo i numeri principali).
+function summarizeStats(x: any) {
+  const v = (o: any) => (o && typeof o === "object" ? (o.effective ?? o.value ?? o.rating ?? null) : typeof o === "number" ? o : null);
+  const out: Record<string, number | null> = {
+    health: x.health ?? null, power: x.power ?? null,
+    str: v(x.strength), agi: v(x.agility), int: v(x.intellect), sta: v(x.stamina), spi: v(x.spirit),
+    sp: x.spell_power ?? null, ap: v(x.attack_power) ?? x.attack_power ?? null,
+    spellCrit: x.spell_crit?.value ?? null, meleeCrit: x.melee_crit?.value ?? null, rangedCrit: x.ranged_crit?.value ?? null,
+    spellHaste: x.spell_haste?.value ?? null, meleeHaste: x.melee_haste?.value ?? null,
+    mp5: x.mana_regen ?? null, mp5Combat: x.mana_regen_combat ?? null,
+    armor: v(x.armor), dodge: x.dodge?.value ?? null, parry: x.parry?.value ?? null, block: x.block?.value ?? null, defense: v(x.defense),
+  };
+  return out;
+}
+
 const charCache = new Map<string, { at: number; data: unknown }>();
 
 async function getCharacter(region: string, slug: string) {
@@ -218,11 +246,12 @@ async function getCharacter(region: string, slug: string) {
   const hit = charCache.get(key);
   if (hit && Date.now() - hit.at < 2 * 60e3) return hit.data;
   const base = `/profile/wow/character/${encodeURIComponent(slug)}`;
-  const [p, eq, sp, rep] = await Promise.all([
+  const [p, eq, sp, rep, stx] = await Promise.all([
     bnet(region, base),
     bnet(region, `${base}/equipment`),
     bnet(region, `${base}/specializations`, true),
     bnet(region, `${base}/reputations`, true),
+    bnet(region, `${base}/statistics`, true),
   ]);
   const equipped = (eq?.equipped_items || []).map((it: any) => ({
     slot: it.slot?.type,
@@ -232,6 +261,7 @@ async function getCharacter(region: string, slug: string) {
     quality: it.quality?.type,
     ilvl: it.level?.value ?? null,
     enchants: (it.enchantments || []).map((e: any) => e.display_string).filter(Boolean),
+    stats: Object.fromEntries((it.stats || []).filter((x: any) => x.type?.type && typeof x.value === "number").map((x: any) => [x.type.type, x.value])),
     enchantments: (it.enchantments || []).map((e: any) => ({
       id: e.enchantment_id ?? null,
       text: e.display_string ?? null,
@@ -273,6 +303,7 @@ async function getCharacter(region: string, slug: string) {
     class: p.character_class?.name ?? null, race: p.race?.name ?? null,
     faction: p.faction?.type ?? null, activeSpec: p.active_spec?.name ?? null,
     trees, talents, reputations, equipped,
+    statistics: stx ? summarizeStats(stx) : null,
   };
   charCache.set(key, { at: Date.now(), data });
   return data;
@@ -307,6 +338,13 @@ Deno.serve(async (req) => {
         if (!PATH_RE.test(path)) throw new HttpError(400, "Percorso guida non valido");
         if (!/^guide\/classes\/[A-Za-z-]+\/[A-Za-z-]+\/[A-Za-z0-9-]+$/.test(src)) throw new HttpError(400, "Guida consumabili non valida");
         return json(await uploadConsumables(path, src, html));
+      }
+      if (action === "upload-stats") {
+        const path = (u.searchParams.get("path") || "").toLowerCase();
+        const src = u.searchParams.get("src") || "";
+        if (!PATH_RE.test(path)) throw new HttpError(400, "Percorso guida non valido");
+        if (!/^guide\/classes\/[A-Za-z-]+\/[A-Za-z-]+\/[A-Za-z0-9-]+$/.test(src)) throw new HttpError(400, "Guida statistiche non valida");
+        return json(await uploadStats(path, src, html));
       }
       if (action === "upload-talents") {
         const path = (u.searchParams.get("path") || "").toLowerCase();
@@ -363,7 +401,7 @@ Deno.serve(async (req) => {
       const part = u.searchParams.get("part") || "";
       if (!["eu", "us", "kr", "tw"].includes(region)) throw new HttpError(400, "Regione non valida");
       if (!/^[\p{L}'-]{2,40}$/u.test(slug)) throw new HttpError(400, "Nome personaggio non valido");
-      if (!["", "equipment", "specializations", "reputations", "professions"].includes(part)) throw new HttpError(400, "Parte non valida");
+      if (!["", "equipment", "specializations", "reputations", "professions", "statistics"].includes(part)) throw new HttpError(400, "Parte non valida");
       return json(await bnet(region, `/profile/wow/character/${encodeURIComponent(slug)}${part ? `/${part}` : ""}`));
     }
 
