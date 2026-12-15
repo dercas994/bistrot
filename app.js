@@ -12,7 +12,7 @@ const state = { char: null, guides: [], bis: null };
 
 // ---------------- utilità ----------------
 async function api(params) {
-  const r = await fetch(`${API}?${new URLSearchParams(params)}`);
+  const r = await fetch(`${API}?${new URLSearchParams(params)}`, { cache: "no-cache" });
   const j = await r.json().catch(() => ({ error: `Errore ${r.status}` }));
   if (!r.ok || j.error) throw new Error(j.error || `Errore ${r.status}`);
   return j;
@@ -465,7 +465,8 @@ const isDesktopChromium = () => !!window.chrome && !/Android|iPhone|iPad|Mobile/
 async function showFreshness() {
   try {
     if (!state.guides.length) state.guides = await api({ action: "guides" });
-    const last = Math.max(...state.guides.map((g) => +new Date(g.updated_at)));
+    const last = Math.max(...state.guides.map((g) => +new Date(g.updated_at)).filter((n) => n > 0));
+    if (!Number.isFinite(last)) return;
     const days = Math.floor((Date.now() - last) / 864e5);
     const when = new Date(last).toLocaleDateString("it-IT", { day: "numeric", month: "long", year: "numeric" });
     const el = $("#freshness");
