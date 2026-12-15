@@ -9,13 +9,15 @@
 //   POST ?action=upload-guide&path=...   corpo = HTML della guida Wowhead
 //   POST ?action=upload-quest&id=...     corpo = HTML della pagina della quest
 //   POST ?action=upload-item&id=...      corpo = HTML della pagina di un oggetto-fonte (cassa, token)
+//   POST ?action=upload-talents&path=<guida BiS>&src=<guida talenti>  corpo = HTML
+//   POST ?action=upload-talent-trees&class=druid   corpo = JSON alberi (dal calcolatore Wowhead)
 //   POST ?action=upload-consumables&path=<guida BiS>&src=<guida enchants>  corpo = HTML
 //
 // Wowhead non accetta richieste dai server: le pagine le legge un browser vero
 // e le invia qui, dove vengono analizzate e salvate nello schema "bistrot".
 
 import postgres from "npm:postgres@3.4.5";
-import { isChallenge, parseConsumables, parseGuide, parseItemPage, parseQuest, questIdsOf, tokenItemsOf } from "./parser.js";
+import { isChallenge, parseConsumables, parseGuide, parseItemPage, parseQuest, parseTalentGuide, questIdsOf, tokenItemsOf } from "./parser.js";
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { max: 2, prepare: false });
 
@@ -73,7 +75,11 @@ async function getBis(path: string) {
   }
   const [c] = await sql`select data, url, updated_at from bistrot.consumables where path = ${path}`;
   const consumables = c ? { ...c.data, url: c.url, savedAt: c.updated_at } : null;
-  return { ...describe(path), ...g.data, savedAt: g.updated_at, quests, items, consumables };
+  const [tb] = await sql`select data, url, updated_at from bistrot.talent_builds where path = ${path}`;
+  const [tt] = await sql`select data, updated_at from bistrot.talent_trees where class = ${describe(path).class}`;
+  const talentBuilds = tb ? { ...tb.data, url: tb.url, savedAt: tb.updated_at } : null;
+  const talentTrees = tt ? tt.data : null;
+  return { ...describe(path), ...g.data, savedAt: g.updated_at, quests, items, consumables, talentBuilds, talentTrees };
 }
 
 // ---------- caricamento dal browser ----------
@@ -113,6 +119,39 @@ async function uploadItem(id: number, html: string) {
     insert into bistrot.items (id, data, updated_at) values (${id}, ${sql.json(it)}, now())
     on conflict (id) do update set data = excluded.data, updated_at = now()`;
   return { id, name: it.name, quests: it.rewardFrom.map((q: any) => q.id) };
+}
+
+async function uploadTalents(path: string, src: string, html: string) {
+  const t = parseTalentGuide(html);
+  if (!t.builds.length) throw new HttpError(422, "Nessuna build di talenti trovata");
+  const url = `https://www.wowhead.com/forever/${src}`;
+  await sql`
+    insert into bistrot.talent_builds (path, url, data, updated_at) values (${path}, ${url}, ${sql.json(t)}, now())
+    on conflict (path) do update set url = excluded.url, data = excluded.data, updated_at = now()`;
+  return { path, builds: t.builds.length, classes: [...new Set(t.builds.map((b: any) => b.cls))] };
+}
+
+// Alberi dei talenti di una classe, letti dal calcolatore Wowhead (JSON preparato dall'estensione).
+async function uploadTalentTrees(cls: string, body: string) {
+  let data: any;
+  try { data = JSON.parse(body); } catch { throw new HttpError(400, "JSON non valido"); }
+  const trees = Array.isArray(data?.trees) ? data.trees.slice(0, 3) : [];
+  const ok = trees.length === 3 && trees.every((t: any) => Array.isArray(t.talents) && t.talents.length >= 8 && t.talents.length <= 40 &&
+    t.talents.every((x: any) => Number.isInteger(x.id) && Number.isInteger(x.row) && Number.isInteger(x.col)));
+  if (!ok) throw new HttpError(422, "Alberi dei talenti non riconosciuti");
+  const clean = {
+    trees: trees.map((t: any) => ({
+      name: String(t.name || "").slice(0, 40), icon: String(t.icon || "").slice(0, 80),
+      talents: t.talents.map((x: any) => ({
+        id: x.id, spell: Number.isInteger(x.spell) ? x.spell : null, name: String(x.name || "").slice(0, 60),
+        icon: String(x.icon || "").slice(0, 80), row: x.row, col: x.col, max: Number.isInteger(x.max) ? x.max : null,
+      })),
+    })),
+  };
+  await sql`
+    insert into bistrot.talent_trees (class, data, updated_at) values (${cls}, ${sql.json(clean)}, now())
+    on conflict (class) do update set data = excluded.data, updated_at = now()`;
+  return { class: cls, talents: clean.trees.map((t: any) => t.talents.length) };
 }
 
 async function uploadQuest(id: number, html: string) {
@@ -186,6 +225,7 @@ async function getCharacter(region: string, slug: string) {
       text: e.display_string ?? null,
       slot: e.enchantment_slot?.type ?? null,
       sourceItem: e.source_item?.id ?? null,
+      sourceName: e.source_item?.name ?? null,
     })),
   }));
   const reputations = (rep?.reputations || []).map((r: any) => ({
@@ -194,12 +234,13 @@ async function getCharacter(region: string, slug: string) {
     value: r.standing?.value ?? null, max: r.standing?.max ?? null, raw: r.standing?.raw ?? null,
   }));
   // Talenti scelti (se Blizzard li fornisce), per albero.
-  const talents: { tree: string; spellId: number | null; name: string; rank: number | null }[] = [];
+  const talents: { id: number | null; tree: string; spellId: number | null; name: string; rank: number | null }[] = [];
   for (const g of sp?.specialization_groups || []) {
     if (g.is_active === false) continue;
     for (const s of g.specializations || []) {
       for (const t of s.talents || []) {
         talents.push({
+          id: t.talent?.id ?? null,
           tree: s.specialization_name,
           spellId: t.spell_tooltip?.spell?.id ?? null,
           name: t.spell_tooltip?.spell?.name ?? t.talent?.name ?? "",
@@ -233,6 +274,11 @@ Deno.serve(async (req) => {
   try {
     if (req.method === "POST") {
       await checkToken(req);
+      if (action === "upload-talent-trees") {
+        const cls = (u.searchParams.get("class") || "").toLowerCase();
+        if (!/^[a-z-]{3,20}$/.test(cls)) throw new HttpError(400, "Classe non valida");
+        return json(await uploadTalentTrees(cls, await req.text()));
+      }
       const html = await req.text();
       if (html.length < 1000) throw new HttpError(400, "Pagina vuota");
       if (isChallenge(html)) {
@@ -250,6 +296,13 @@ Deno.serve(async (req) => {
         if (!/^guide\/classes\/[A-Za-z-]+\/[A-Za-z-]+\/[A-Za-z0-9-]+$/.test(src)) throw new HttpError(400, "Guida consumabili non valida");
         return json(await uploadConsumables(path, src, html));
       }
+      if (action === "upload-talents") {
+        const path = (u.searchParams.get("path") || "").toLowerCase();
+        const src = u.searchParams.get("src") || "";
+        if (!PATH_RE.test(path)) throw new HttpError(400, "Percorso guida non valido");
+        if (!/^guide\/classes\/[A-Za-z-]+\/[A-Za-z-]+\/[A-Za-z0-9-]+$/.test(src)) throw new HttpError(400, "Guida talenti non valida");
+        return json(await uploadTalents(path, src, html));
+      }
       if (action === "upload-item") {
         const id = Number(u.searchParams.get("id"));
         if (!Number.isInteger(id) || id <= 0) throw new HttpError(400, "ID oggetto non valido");
@@ -264,6 +317,14 @@ Deno.serve(async (req) => {
     }
 
     if (action === "guides") return json(await listGuides(), 200, 300);
+
+    // Classi i cui alberi dei talenti mancano o hanno più di 30 giorni.
+    if (action === "stale-trees") {
+      const classes = (u.searchParams.get("classes") || "").split(",").filter((c) => /^[a-z-]{3,20}$/.test(c)).slice(0, 20);
+      const fresh = await sql`select class from bistrot.talent_trees where class = any(${classes}) and updated_at > now() - interval '30 days'`;
+      const ok = new Set(fresh.map((r) => r.class));
+      return json(classes.filter((c) => !ok.has(c)));
+    }
 
     // Quali quest/oggetti vanno (ri)letti: mancanti, vecchi o rovinati.
     if (action === "stale") {

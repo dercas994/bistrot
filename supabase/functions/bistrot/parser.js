@@ -463,3 +463,38 @@ export function isChallenge(html) {
   if (/<h1[^>]*>\s*JavaScript is disabled/i.test(html)) return true;
   return html.length < 15000 && !/WH\.(markup|Gatherer)/.test(html);
 }
+
+// ---------- guida "Talent Builds" ----------
+// Le build sono codici [talent=classe/codice]: ogni cifra = punti di un talento,
+// alberi separati da "-", talenti in ordine di riga e colonna. Il nome è l'etichetta
+// (scheda o titolo) più vicina che precede il codice; la sezione è l'ultimo [h2].
+export function parseTalentGuide(html) {
+  const md = extractMarkup(html);
+  const title = decode((html.match(/<h1[^>]*>([^<]+)<\/h1>/) || [])[1] || "");
+  const updated = (html.match(/class="date-tip"[^>]*>\s*([\d/]+)/) || [])[1] || null;
+  const labels = [];
+  for (const m of md.matchAll(/\[tab\s+name=(?:"([^"]*)"|([^\]]+))[^\]]*\]/gi)) labels.push({ at: m.index, text: m[1] ?? m[2], kind: "tab" });
+  for (const m of md.matchAll(/\[(h2|h3|minor-heading)([^\]]*)\]([\s\S]*?)\[\/\1\]/gi)) {
+    const toc = attr(m[2], "toc");
+    labels.push({ at: m.index, text: toc && toc !== "false" ? toc : cleanText(m[3]), kind: m[1].toLowerCase() });
+  }
+  labels.sort((a, b) => a.at - b.at);
+  const builds = [];
+  for (const m of md.matchAll(/\[talent=([a-z-]+)\/([^\]\s]+)\]/gi)) {
+    const before = labels.filter((l) => l.at < m.index);
+    const near = before[before.length - 1];
+    const sec = [...before].reverse().find((l) => l.kind === "h2");
+    const clean = (s) => cleanText(String(s || "").replace(/^best\s+/i, "").replace(/\s+(in|for)\s+(wow|forever).*$/i, ""));
+    let name = clean(near?.text) || `Build ${builds.length + 1}`;
+    let k = 2;
+    while (builds.some((b) => b.name === name)) name = `${clean(near?.text)} (${k++})`;
+    builds.push({ cls: m[1].toLowerCase(), code: m[2], name, section: clean(sec?.text) || null });
+  }
+  return { title, updated, builds };
+}
+
+export function talentGuidePathOf(html) {
+  const md = extractMarkup(html);
+  const m = md.match(/\[nav-item=(guide\/classes\/[^\s\]]*talent[^\s\]]*)/i);
+  return m ? m[1] : null;
+}

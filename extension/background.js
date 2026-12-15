@@ -21,7 +21,7 @@ function pageStart(token, api) {
   if (window.__bistrot && !window.__bistrot.done) return "già in corso";
   const WH = "https://www.wowhead.com/forever";
   const pause = (ms) => new Promise((r) => setTimeout(r, ms));
-  const p = (window.__bistrot = { done: false, step: "Leggo l'elenco delle guide", current: 0, total: 0, log: [], error: null });
+  const p = (window.__bistrot = { done: false, step: "Leggo l'elenco delle guide", current: 0, total: 0, log: [], error: null, classes: new Set() });
   const send = async (url, html) => {
     const r = await fetch(url, { method: "POST", headers: { "x-upload-token": token, "content-type": "text/plain" }, body: html });
     const j = await r.json().catch(() => ({ error: `Errore ${r.status}` }));
@@ -48,6 +48,17 @@ function pageStart(token, api) {
         await pause(900);
         // guida "Enchants & Consumables" della stessa specializzazione
         const nav = html.replace(/\\\//g, "/").match(/nav-item=(guide\/classes\/[^\s\]"\\]*(?:consumable|enchant)[^\s\]"\\]*)/i);
+        // guida "Talent Builds" della stessa specializzazione
+        const tnav = html.replace(/\\\//g, "/").match(/nav-item=(guide\/classes\/[^\s\]"\\]*talent[^\s\]"\\]*)/i);
+        if (tnav) {
+          p.total++;
+          p.step = `Talenti ${path.replace(/\/bis-gear-?/, " ").replace("/", " ")}`;
+          const th = await fetch(`${WH}/${tnav[1]}`).then((r) => r.text());
+          const tj = await send(`${api}?action=upload-talents&path=${encodeURIComponent(path)}&src=${encodeURIComponent(tnav[1])}`, th);
+          if (tj.error) p.log.push(`talenti ${path}: ${tj.error}`); else (tj.classes || []).forEach((c) => p.classes.add(c));
+          p.current++;
+          await pause(900);
+        }
         if (nav) {
           p.total++;
           p.step = `Consumabili ${path.replace(/\/bis-gear-?/, " ").replace("/", " ")}`;
@@ -93,7 +104,34 @@ function pageStart(token, api) {
 }
 
 function pageProgress() {
-  return window.__bistrot || null;
+  const p = window.__bistrot;
+  return p ? { ...p, classes: [...(p.classes || [])] } : null;
+}
+
+// Nel calcolatore dei talenti di Wowhead: alberi, talenti, posizioni e ID (gli stessi di Blizzard).
+function pageReadTrees() {
+  const emb = document.querySelector(".ctc-main");
+  if (!emb) return null;
+  const trees = [...emb.querySelectorAll(".ctc-tree")].map((tr) => {
+    const head = tr.querySelector(".ctc-tree-header");
+    return {
+      name: (head?.innerText || "").trim().split("\n")[0],
+      icon: ((head?.querySelector("img")?.getAttribute("src") || "").match(/medium\/([^.]+)\./) || [])[1] || "",
+      talents: [...tr.querySelectorAll(".ctc-tree-talent")].map((t) => {
+        const href = t.querySelector('a[href*="spell="]')?.getAttribute("href") || "";
+        const slug = (href.match(/spell=\d+\/([^?]+)/) || [])[1] || "";
+        const bg = t.querySelector("ins")?.getAttribute("style") || "";
+        return {
+          id: +((href.match(/def=(\d+)/) || [])[1]) || null,
+          spell: +((href.match(/spell=(\d+)/) || [])[1]) || null,
+          name: slug.split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" "),
+          icon: (bg.match(/medium\/([^.]+)\./) || [])[1] || "",
+          row: +t.dataset.row, col: +t.dataset.col, max: +(t.dataset.maxPoints || 0) || null,
+        };
+      }).filter((x) => x.id),
+    };
+  });
+  return trees.every((t) => t.talents.length) ? { trees } : null;
 }
 // ---------------------------------------------------------------------------
 
@@ -135,7 +173,35 @@ async function run(code) {
     const p = res?.result;
     if (!p) throw new Error("La pagina di Wowhead si è chiusa");
     Object.assign(job, { step: p.step, current: p.current, total: p.total, log: p.log });
-    if (p.done) return finish(p.error);
+    if (p.done) {
+      if (p.error) return finish(p.error);
+      await updateTrees(code, p.classes || []);
+      return finish(null);
+    }
+  }
+}
+
+async function updateTrees(code, classes) {
+  if (!classes.length) return;
+  const stale = await fetch(`${API}?action=stale-trees&classes=${classes.join(",")}`).then((r) => r.json()).catch(() => []);
+  job.total += stale.length;
+  for (const cls of stale) {
+    job.step = `Alberi dei talenti: ${cls}`;
+    await chrome.tabs.update(tabId, { url: `https://www.wowhead.com/forever/talent-calc/${cls}` });
+    await waitLoaded(tabId);
+    let data = null;
+    for (let i = 0; i < 20 && !data; i++) {
+      await new Promise((r) => setTimeout(r, 750));
+      const [res] = await chrome.scripting.executeScript({ target: { tabId }, world: "MAIN", func: pageReadTrees });
+      data = res?.result || null;
+    }
+    if (!data) { job.log.push(`alberi ${cls}: calcolatore non trovato`); job.current++; continue; }
+    const r = await fetch(`${API}?action=upload-talent-trees&class=${cls}`, {
+      method: "POST", headers: { "x-upload-token": code, "content-type": "text/plain" }, body: JSON.stringify(data),
+    }).then((x) => x.json()).catch((e) => ({ error: e.message }));
+    if (r.error) job.log.push(`alberi ${cls}: ${r.error}`);
+    job.current++;
+    await new Promise((r2) => setTimeout(r2, 1200));
   }
 }
 

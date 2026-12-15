@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "BiStrot Helper",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Aggiorna le liste BiS di BiStrot leggendo le guide di Wowhead (WoW Forever) dal tuo browser.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxVeTW1ZmLKt2qhUzfMVX/Hwcx6fOTaHz1WFZWqnzLj/dyaEHkFSp30nOcTGd1j8pbsFD5A/qn/rUmVadnj0ABvy5oJwi4nk1lRAh5oeYpyu0xPiErOBdoGvnIK318tIVAlGUbQTPmbkpg9ieR6wB/B+Sp9gyxmSPDIsfi5oW9vj+FTEjIUUWfpW6J14wG6Qsdf/ih4+dpuwAEBf6w4ZYgkV6LCeebOpqnbWfMJmnTwTXHm17Z+pZfuq+NdEZ8t6w6L1z+hsViWtp2Jvrm08X3cplRGqn6gqkWrJd/09PQ1tI1Xan2a6CLuIEk+CFXo99+WOIegMg2W5u0fcXiRDtLwIDAQAB",
   "permissions": ["scripting", "storage", "tabs"],

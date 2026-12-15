@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=17">
+  <link rel="stylesheet" href="style.css?v=18">
   <script>const whTooltips = { colorLinks: true, iconizeLinks: true, renameLinks: false, iconSize: "small" };</script>
   <script src="https://wow.zamimg.com/js/tooltips.js" defer></script>
 </head>
@@ -70,11 +70,15 @@
       </div>
 
       <nav class="tabs" role="tablist">
-        <button type="button" role="tab" data-view="gearView" aria-selected="true">🛡️ Equipaggiamento</button>
-        <button type="button" role="tab" data-view="raidView" aria-selected="false">⚗️ Pronto per il raid</button>
+        <button type="button" role="tab" data-view="gearView" aria-selected="true">🛡️ <span>Equipaggiamento</span></button>
+        <button type="button" role="tab" data-view="raidView" aria-selected="false">⚗️ <span>Consumabili</span></button>
+        <button type="button" role="tab" data-view="enchView" aria-selected="false">✨ <span>Incantamenti</span></button>
+        <button type="button" role="tab" data-view="talView" aria-selected="false">🌳 <span>Talenti</span></button>
       </nav>
 
       <div id="raidView" hidden></div>
+      <div id="enchView" hidden></div>
+      <div id="talView" hidden></div>
 
       <div id="gearView">
         <section id="overview" class="card overview"></section>
@@ -100,6 +104,6 @@
     <p>BiStrot è un progetto personale, non affiliato a Blizzard né a Wowhead. Dati BiS: <a href="https://www.wowhead.com/forever" target="_blank" rel="noopener">Wowhead</a>.</p>
   </footer>
 
-  <script src="app.js?v=17" type="module"></script>
+  <script src="app.js?v=18" type="module"></script>
 </body>
 </html>

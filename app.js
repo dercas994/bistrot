@@ -279,6 +279,8 @@ function nowText(r) {
 
 function pieceRow(p, extra = "") {
   const r = p.r;
+  const rep = repBlock(r.row);
+  if (rep) extra = rep + extra;
   if (r.key === "MAIN_HAND" && r.current[0]?.inv === "TWOHWEAPON" && state.bis.sets.length) {
     extra = `<div><span class="muted">Usi un'arma a due mani: per passare a questa ti serve anche la mano secondaria della lista.</span></div>` + extra;
   }
@@ -469,6 +471,8 @@ function render() {
   }));
 
   renderRaid();
+  renderEnchants();
+  renderTalents();
   refreshTooltips();
   saveUrl();
 }
@@ -478,14 +482,20 @@ function renderRaid() {
   const c = state.bis.consumables;
   const el = $("#raidView");
   if (!c?.sections?.length) {
-    el.innerHTML = `<section class="card"><h2>Pronto per il raid</h2>
-      <p>La guida Wowhead di questa specializzazione non ha ancora una sezione di incantamenti e consumabili.</p></section>`;
+    el.innerHTML = `<section class="card"><h2>Consumabili</h2>
+      <p>La guida Wowhead di questa specializzazione non ha ancora una sezione di consumabili.</p></section>`;
     return;
   }
   const keyBase = `bistrot:check:${state.char.region}:${state.char.slug}:${state.bis.path}`;
   const done = JSON.parse(localStorage.getItem(keyBase) || "{}");
   let n = 0;
-  const order = [...c.sections].sort((a, b) => (a.kind === "consumables" ? 0 : 1) - (b.kind === "consumables" ? 0 : 1));
+  const order = c.sections.filter((s) => s.kind === "consumables");
+  if (!order.length) {
+    el.innerHTML = `<section class="card"><h2>Consumabili</h2>
+      <p>La guida Wowhead di questa specializzazione non ha una sezione di consumabili.
+      <a href="${esc(c.url)}" target="_blank" rel="noopener">Apri la guida</a></p></section>`;
+    return;
+  }
   const body = order.map((s) => {
     const blocks = s.blocks.map((b) => {
       const h = b.heading ? `<h3>${esc(b.heading)}</h3>` : "";
@@ -511,8 +521,8 @@ function renderRaid() {
       <span class="progress" data-progress></span></header>${blocks}</section>`;
   }).join("");
   const saved = c.updated ? ` · aggiornata da Wowhead il ${esc(c.updated)}` : "";
-  el.innerHTML = `<section class="card"><h2>Pronto per il raid</h2>
-    <p class="meta">Flask, elisir, cibi, pozioni, buff per le armi e incantamenti consigliati per questa specializzazione.
+  el.innerHTML = `<section class="card"><h2>Consumabili per il raid</h2>
+    <p class="meta">Flask, elisir, cibi, pozioni e buff per le armi consigliati per questa specializzazione.
     Spunta quello che hai già in borsa: BiStrot se lo ricorda per questo personaggio.</p>
     <p class="meta">Fonte e spiegazioni: <a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(unesc(c.title) || "guida Wowhead")}</a>${saved}</p>
     <div class="raid-tools"><span id="raidTotal" class="progress"></span>
@@ -541,10 +551,10 @@ function renderRaid() {
   update();
 }
 
+const VIEWS = ["gearView", "raidView", "enchView", "talView"];
 document.querySelectorAll(".tabs [data-view]").forEach((b) => b.addEventListener("click", () => {
   document.querySelectorAll(".tabs [data-view]").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
-  $("#gearView").hidden = b.dataset.view !== "gearView";
-  $("#raidView").hidden = b.dataset.view !== "raidView";
+  for (const v of VIEWS) $(`#${v}`).hidden = b.dataset.view !== v;
   refreshTooltips();
 }));
 
@@ -766,3 +776,173 @@ async function trackUpdate() {
 
 $("#openUpdater").addEventListener("click", openUpdater);
 showFreshness();
+
+// ---------------- reputazioni ----------------
+const TIERS = ["hated", "hostile", "unfriendly", "neutral", "friendly", "honored", "revered", "exalted"];
+const TIER_IT = ["Odiato", "Ostile", "Inamichevole", "Neutrale", "Amichevole", "Onorato", "Reverito", "Osannato"];
+
+function repBlock(row) {
+  const toks = row.sources.flatMap((s) => s.tokens);
+  const f = toks.find((t) => t.t === "faction");
+  if (!f || !state.char) return "";
+  const text = toks.filter((t) => t.t === "text").map((t) => t.v).join(" ").toLowerCase();
+  const need = TIERS.findIndex((t) => text.includes(t));
+  const r = (state.char.reputations || []).find((x) => x.id === f.id);
+  const name = ent("faction", f.id).name || r?.name || "Reputazione";
+  if (state.char.demo) return "";
+  if (!r) {
+    return `<div class="rep"><b>${esc(name)}</b>: fazione non ancora incontrata${need >= 0 ? ` · serve ${TIER_IT[need]}` : ""}</div>`;
+  }
+  const tier = r.tier ?? TIERS.indexOf(String(r.standing || "").toLowerCase());
+  const pct = r.max ? Math.min(100, Math.round((r.value / r.max) * 100)) : 100;
+  const done = need >= 0 && tier >= need;
+  const goal = need < 0 ? "" : done ? ` · <span class="ok-txt">requisito raggiunto ✓</span>` : ` · serve <b>${TIER_IT[need]}</b>`;
+  return `<div class="rep"><div><b>${esc(name)}</b>: ${TIER_IT[tier] || esc(r.standing)} ${r.max ? `${r.value.toLocaleString("it-IT")}/${r.max.toLocaleString("it-IT")}` : ""}${goal}</div>
+    <div class="rbar${done ? " done" : ""}"><i style="width:${pct}%"></i></div></div>`;
+}
+
+// ---------------- incantamenti ----------------
+const normName = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+
+function renderEnchants() {
+  const el = $("#enchView");
+  const c = state.bis.consumables;
+  const secs = (c?.sections || []).filter((s) => s.kind === "enchants");
+  if (!secs.length) {
+    el.innerHTML = `<section class="card"><h2>Incantamenti</h2><p>La guida Wowhead di questa specializzazione non ha una sezione di incantamenti.</p></section>`;
+    return;
+  }
+  const eq = equippedBySlot(state.char);
+  const mh = (eq.MAIN_HAND || [])[0];
+  const is2h = mh?.inv === "TWOHWEAPON";
+  const PILL = { ok: "✓ Consigliato", alt: "~ Alternativa", other: "Diverso", none: "Manca", empty: "Slot vuoto", skip: "Non serve", na: "—" };
+  let tot = 0, good = 0;
+  const body = secs.map((s, si) => {
+    const blocks = s.blocks.filter((b) => b.table).map((b) => {
+      const rows = b.table.rows.map((r) => {
+        const label = r[0].filter((t) => t.t === "text").map((t) => t.v).join(" ") || (r[0][0]?.id ? ent(r[0][0].t, r[0][0].id).name : "");
+        const key = slotKey(label);
+        const recs = r.slice(1).flatMap((cell) => cell.filter((t) => t.t === "spell" || t.t === "item"));
+        const best = recs[0];
+        const items = key ? (eq[key] || []) : [];
+        const ench = items.flatMap((i) => (i.enchantments || []).filter((e) => e.slot !== "TEMPORARY"));
+        let st, cur = "";
+        if (!key) st = "na";
+        else if (key === "MAIN_HAND" && mh && ((/2h|two/i.test(label) && !is2h) || (/1h|one/i.test(label) && is2h))) st = "skip";
+        else if (key === "OFF_HAND" && is2h) st = "skip";
+        else if (!items.length) st = "empty";
+        else if (!ench.length) st = "none";
+        else {
+          const names = ench.map((e) => normName(e.sourceName));
+          if (best && names.includes(normName(ent(best.t, best.id).name))) st = "ok";
+          else if (recs.some((t) => names.includes(normName(ent(t.t, t.id).name)))) st = "alt";
+          else st = "other";
+          cur = ench.map((e) => esc(e.sourceName || e.text)).join(", ");
+        }
+        if (si === 0 && ["ok", "alt", "other", "none"].includes(st)) { tot++; if (st === "ok" || st === "alt") good++; }
+        const curCell = st === "none" ? `<span class="muted">nessun incantamento</span>`
+          : st === "empty" ? `<span class="muted">slot vuoto</span>`
+          : st === "skip" ? `<span class="muted">${key === "OFF_HAND" ? "usi un'arma a due mani" : "non è il tuo tipo di arma"}</span>`
+          : cur || `<span class="muted">—</span>`;
+        return `<tr class="e-${st}"><td>${renderTokens(r[0])}</td>${r.slice(1).map((cell) => `<td>${renderTokens(cell)}</td>`).join("")}
+          <td>${curCell}</td><td><span class="pill ${st}">${PILL[st]}</span></td></tr>`;
+      }).join("");
+      const h = b.heading ? `<h3>${esc(b.heading)}</h3>` : "";
+      return `${h}<div class="table-wrap"><table><thead><tr>${b.table.head.map((x) => `<th>${esc(x)}</th>`).join("")}<th>Sul tuo pezzo</th><th></th></tr></thead>
+        <tbody>${rows}</tbody></table></div>`;
+    }).join("");
+    if (!blocks) return "";
+    return `<section class="card raid"><p class="kind">Incantamenti</p><h2>${esc(s.title)}</h2>${blocks}</section>`;
+  }).join("");
+  const demo = state.char.demo ? `<p class="meta">Il personaggio di prova non ha incantamenti: prova con un personaggio vero.</p>` : "";
+  el.innerHTML = `<section class="card"><div class="ov-head"><div><h2>Incantamenti</h2>
+      <p class="muted small">Confronto tra gli incantamenti consigliati da Wowhead e quelli che hai sui pezzi (dall'armory).</p></div>
+      <div class="ov-score"><b>${good}<small>/${tot}</small></b><span>come consigliato</span></div></div>
+      <div class="pbar"><i class="ok" style="width:${tot ? Math.round((good / tot) * 100) : 0}%"></i></div>
+      <p class="meta">Fonte: <a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(unesc(c.title) || "guida Wowhead")}</a></p>${demo}</section>${body}`;
+}
+
+// ---------------- talenti ----------------
+function decodeBuild(code, trees) {
+  const segs = code.replace(/_t\d+$/, "").replace(/^[a-z]+/, "").split("-");
+  return segs.map((seg, ti) => {
+    const order = trees ? [...trees[ti].talents].sort((a, b) => a.row - b.row || a.col - b.col) : [];
+    return [...seg].map((d, i) => ({ t: order[i] || null, points: +d }));
+  });
+}
+
+function renderTalents() {
+  const el = $("#talView");
+  const tb = state.bis.talentBuilds;
+  const tt = state.bis.talentTrees?.trees || null;
+  if (!tb?.builds?.length) {
+    el.innerHTML = `<section class="card"><h2>Talenti</h2><p>Le build di questa specializzazione non sono ancora state scaricate: premi <b>Aggiorna i BiS</b> in alto.</p></section>`;
+    return;
+  }
+  const cls = state.bis.class;
+  const builds = tb.builds.filter((b) => b.cls === cls);
+  const list = builds.length ? builds : tb.builds;
+  const mine = new Map((state.char.talents || []).map((t) => [t.id, t.rank || 0]));
+  const hasMine = mine.size > 0;
+  const scored = list.map((b, i) => {
+    const dec = decodeBuild(b.code, tt);
+    const pts = dec.map((t) => t.reduce((a, x) => a + x.points, 0));
+    let diff = 0;
+    if (tt) {
+      const all = new Map();
+      dec.flat().forEach((x) => { if (x.t) all.set(x.t.id, x.points); });
+      for (const [id, p] of all) diff += Math.abs(p - (mine.get(id) || 0));
+      for (const [id, p] of mine) if (!all.has(id)) diff += p;
+    }
+    return { b, i, dec, pts, diff };
+  });
+  const closest = hasMine && tt ? [...scored].sort((a, b) => a.diff - b.diff)[0].i : 0;
+  if (state.talSel === undefined || state.talSel >= scored.length || state.talKey !== tb.url) { state.talSel = closest; state.talKey = tb.url; }
+  const sel = scored[state.talSel];
+  const treeNames = tt ? tt.map((t) => t.name) : ["Albero 1", "Albero 2", "Albero 3"];
+  const myPts = tt ? tt.map((t) => t.talents.reduce((a, x) => a + (mine.get(x.id) || 0), 0)) : (state.char.trees || []).map((t) => t.points);
+
+  const chips = scored.map((s) => `<button type="button" class="build${s.i === state.talSel ? " on" : ""}" data-build="${s.i}">
+      <b>${esc(s.b.name)}</b><span>${s.pts.join("/")}${s.b.section ? ` · ${esc(s.b.section)}` : ""}</span>
+      ${hasMine && tt && s.i === closest ? '<em>la più vicina a te</em>' : ""}</button>`).join("");
+
+  let detail = "";
+  if (tt) {
+    let missing = 0, extra = 0;
+    const cols = sel.dec.map((tree, ti) => {
+      const map = new Map(tree.filter((x) => x.t).map((x) => [x.t.id, x.points]));
+      const rows = [...tt[ti].talents].sort((a, b) => a.row - b.row || a.col - b.col)
+        .map((t) => ({ t, want: map.get(t.id) || 0, have: mine.get(t.id) || 0 }))
+        .filter((x) => x.want || x.have)
+        .map((x) => {
+          const st = !hasMine ? "plan" : x.have === x.want ? "ok" : x.have < x.want ? "missing" : "extra";
+          if (st === "missing") missing += x.want - x.have;
+          if (st === "extra") extra += x.have - x.want;
+          const ico = x.t.icon ? `<img class="ticon" src="https://wow.zamimg.com/images/wow/icons/medium/${esc(x.t.icon)}.jpg" alt="" loading="lazy">` : "";
+          const nums = hasMine ? `<span class="tn">${x.have}<small>/${x.want}</small></span>` : `<span class="tn">${x.want}<small>/${x.t.max ?? "?"}</small></span>`;
+          return `<li class="t-${st}">${ico}<span class="tname">${x.t.spell ? link("spell", x.t.spell, x.t.name, undefined, true) : esc(x.t.name)}</span>${nums}</li>`;
+        }).join("");
+      return `<div class="tree"><h3>${esc(treeNames[ti] || `Albero ${ti + 1}`)} <span class="muted">${hasMine ? `${myPts[ti]} → ` : ""}${sel.pts[ti]}</span></h3><ul class="tlist">${rows || '<li class="muted">nessun punto</li>'}</ul></div>`;
+    }).join("");
+    const sum = !hasMine ? `<p class="meta">Il personaggio non ha talenti da confrontare: ecco la build completa.</p>`
+      : missing === 0 && extra === 0 ? `<p class="ok-txt"><b>✓ I tuoi talenti sono identici a questa build.</b></p>`
+      : `<p>Per passare a questa build: <b>${missing}</b> punti da mettere <span class="muted">(in giallo)</span> e <b>${extra}</b> da togliere <span class="muted">(in rosso)</span>.
+         I numeri sono <i>tuoi / build</i>.</p>`;
+    detail = `${sum}<div class="trees">${cols}</div>`;
+  } else {
+    detail = `<p class="meta">Per il confronto talento per talento servono gli alberi della classe: arrivano con il prossimo "Aggiorna i BiS".</p>`;
+  }
+  const calc = `https://www.wowhead.com/forever/talent-calc/${encodeURIComponent(sel.b.cls)}/${encodeURIComponent(sel.b.code)}`;
+  el.innerHTML = `<section class="card"><div class="ov-head"><div><h2>Talenti</h2>
+      <p class="muted small">Le build consigliate da Wowhead confrontate con i talenti del tuo personaggio.</p></div>
+      ${hasMine ? `<div class="ov-score"><b>${myPts.join("/")}</b><span>i tuoi punti</span></div>` : ""}</div>
+      <div class="builds">${chips}</div>
+      <p class="meta">Fonte: <a href="${esc(tb.url)}" target="_blank" rel="noopener">${esc(unesc(tb.title) || "guida Wowhead")}</a></p></section>
+    <section class="card"><div class="ov-head"><div><p class="kind">Build</p><h2>${esc(sel.b.name)}</h2></div>
+      <a class="btn-link" href="${calc}" target="_blank" rel="noopener">Apri nel calcolatore</a></div>${detail}</section>`;
+  el.querySelectorAll("[data-build]").forEach((b) => b.addEventListener("click", () => {
+    state.talSel = +b.dataset.build;
+    renderTalents();
+    refreshTooltips();
+  }));
+}
