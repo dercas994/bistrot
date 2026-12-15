@@ -1,6 +1,6 @@
 // BiStrot - service worker minimo: tiene in cache l'interfaccia, i dati arrivano sempre freschi.
-const CACHE = "bistrot-v8";
-const SHELL = ["./", "index.html", "style.css", "app.js", "icon.svg", "manifest.webmanifest"];
+const CACHE = "bistrot-v9";
+const SHELL = ["./", "index.html", "style.css?v=9", "app.js?v=9", "icon.svg", "manifest.webmanifest"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)));
@@ -16,7 +16,8 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (url.origin !== location.origin) return; // API, Wowhead, font: sempre dalla rete
   e.respondWith(
-    fetch(e.request).then((r) => {
+    // sempre la versione più recente dal server (la cache serve solo offline)
+    fetch(e.request, { cache: "no-cache" }).then((r) => {
       const copy = r.clone();
       caches.open(CACHE).then((c) => c.put(e.request, copy));
       return r;

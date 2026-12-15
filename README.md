@@ -39,3 +39,7 @@ le analizza e le salva nello schema `bistrot` del database Supabase.
 - `GET ?action=character&region=eu&slug=nome-cognome` – personaggio Forever (namespace `profile-forever-{region}`)
 
 Progetto personale, non affiliato a Blizzard Entertainment né a Wowhead.
+
+### Pubblicare una modifica del sito
+Aumentare il numero `?v=` di `app.js` e `style.css` in `index.html` e la costante `CACHE` in `sw.js`:
+così telefoni e browser prendono subito la versione nuova.
