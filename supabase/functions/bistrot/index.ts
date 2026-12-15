@@ -17,7 +17,7 @@
 // e le invia qui, dove vengono analizzate e salvate nello schema "bistrot".
 
 import postgres from "npm:postgres@3.4.5";
-import { isChallenge, parseConsumables, parseGuide, parseItemPage, parseQuest, parseTalentGuide, questIdsOf, tokenItemsOf } from "./parser.js";
+import { diffGuides, isChallenge, parseConsumables, parseGuide, parseItemPage, parseQuest, parseTalentGuide, questIdsOf, tokenItemsOf } from "./parser.js";
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { max: 2, prepare: false });
 
@@ -79,7 +79,10 @@ async function getBis(path: string) {
   const [tt] = await sql`select data, updated_at from bistrot.talent_trees where class = ${describe(path).class}`;
   const talentBuilds = tb ? { ...tb.data, url: tb.url, savedAt: tb.updated_at } : null;
   const talentTrees = tt ? tt.data : null;
-  return { ...describe(path), ...g.data, savedAt: g.updated_at, quests, items, consumables, talentBuilds, talentTrees };
+  const changes = await sql`
+    select id, set_name as set, slot, kind, from_item as "from", to_item as "to", at
+    from bistrot.guide_changes where path = ${path} and at > now() - interval '30 days' order by at desc, id limit 60`;
+  return { ...describe(path), ...g.data, savedAt: g.updated_at, quests, items, consumables, talentBuilds, talentTrees, changes };
 }
 
 // ---------- caricamento dal browser ----------
@@ -95,11 +98,20 @@ async function uploadGuide(path: string, html: string) {
   if (!g.sets.length) throw new HttpError(422, "Nessun set BiS trovato in questa pagina");
   const d = describe(path);
   const data = { ...g, url: `https://www.wowhead.com/forever/guide/classes/${path}` };
+  // Novità: confronto con la versione già salvata (la prima volta non c'è niente da confrontare).
+  const [prev] = await sql`select data from bistrot.guides where path = ${path}`;
+  const changes = prev ? diffGuides(prev.data, data) : [];
+  if (changes.length && changes.length <= 80) {
+    for (const c of changes) {
+      await sql`insert into bistrot.guide_changes (path, set_name, slot, kind, from_item, to_item)
+        values (${path}, ${c.set}, ${c.slot ?? null}, ${c.kind}, ${c.from ? sql.json(c.from) : null}, ${c.to ? sql.json(c.to) : null})`;
+    }
+  }
   await sql`
     insert into bistrot.guides (path, class, spec, variant, data, updated_at)
     values (${path}, ${d.class}, ${d.spec}, ${d.variant}, ${sql.json(data)}, now())
     on conflict (path) do update set data = excluded.data, updated_at = now()`;
-  return { path, sets: g.sets.map((s: any) => `${s.name} (${s.rows.length})`), quests: questIdsOf(g), items: tokenItemsOf(g) };
+  return { path, sets: g.sets.map((s: any) => `${s.name} (${s.rows.length})`), quests: questIdsOf(g), items: tokenItemsOf(g), changes: changes.length };
 }
 
 async function uploadConsumables(path: string, src: string, html: string) {

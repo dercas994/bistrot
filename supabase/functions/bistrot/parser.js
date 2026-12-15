@@ -498,3 +498,32 @@ export function talentGuidePathOf(html) {
   const m = md.match(/\[nav-item=(guide\/classes\/[^\s\]]*talent[^\s\]]*)/i);
   return m ? m[1] : null;
 }
+
+// ---------- differenze tra due versioni della stessa guida ----------
+// Confronta i set per nome e gli slot per posizione/nome; restituisce i cambi
+// con i nomi degli oggetti (presi dalle entità della versione giusta).
+export function diffGuides(oldG, newG) {
+  if (!oldG?.sets || !newG?.sets) return [];
+  const label = (g, e) => e ? { t: e.t, id: e.id, name: g.entities?.[e.t]?.[e.id]?.name || "", icon: g.entities?.[e.t]?.[e.id]?.icon || null, quality: g.entities?.[e.t]?.[e.id]?.quality ?? null } : null;
+  const out = [];
+  const oldSets = new Map(oldG.sets.map((s) => [s.name, s]));
+  const newSets = new Map(newG.sets.map((s) => [s.name, s]));
+  for (const [name, ns] of newSets) {
+    const os = oldSets.get(name);
+    if (!os) { out.push({ set: name, kind: "set_added" }); continue; }
+    const key = (rows) => {
+      const m = new Map(); const seen = {};
+      for (const r of rows) { const k = r.slot; seen[k] = (seen[k] || 0) + 1; m.set(seen[k] > 1 ? `${k}#${seen[k]}` : k, r); }
+      return m;
+    };
+    const om = key(os.rows), nm = key(ns.rows);
+    for (const [slot, nr] of nm) {
+      const or = om.get(slot);
+      if (!or) out.push({ set: name, slot: nr.slot, kind: "added", to: label(newG, nr.entity) });
+      else if (or.entity?.id !== nr.entity?.id) out.push({ set: name, slot: nr.slot, kind: "changed", from: label(oldG, or.entity), to: label(newG, nr.entity) });
+    }
+    for (const [slot, or] of om) if (!nm.has(slot)) out.push({ set: name, slot: or.slot, kind: "removed", from: label(oldG, or.entity) });
+  }
+  for (const name of oldSets.keys()) if (!newSets.has(name)) out.push({ set: name, kind: "set_removed" });
+  return out;
+}

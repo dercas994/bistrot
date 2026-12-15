@@ -441,7 +441,14 @@ function render() {
   const stepOf = {};
   plan.forEach((a, i) => a.pieces.forEach((p) => { stepOf[p.r.idx] = i; }));
 
+  const news = changesFor(set);
+  renderNews(set, news);
   $("#overview").innerHTML = renderOverview(set, rows);
+  const newSlots = new Set(news.filter((c) => c.unseen && c.slot).map((c) => c.slot));
+  rows.forEach((r) => {
+    if (!newSlots.has(r.row.slot)) return;
+    $(`#overview .tile[data-piece="${r.idx}"]`)?.insertAdjacentHTML("beforeend", '<span class="tile-new">NEW</span>');
+  });
 
   $("#routeHead").innerHTML = plan.length
     ? `<h2>Il percorso</h2><p class="muted small">${plural(plan.length, "tappa", "tappe")}, in ordine: prima quelle che ti danno più pezzi in un colpo solo.</p>`
@@ -641,6 +648,7 @@ async function lookup(region, slug, path, setName) {
       fillDemoGear();
     }
     await loadGuide(path || guessGuide(char), setName);
+    if (!char.demo) rememberChar(char);
     $("#result").hidden = false;
     $("#empty").hidden = true;
   } catch (e) {
@@ -667,6 +675,7 @@ $("#lookup").addEventListener("submit", (e) => {
 
 $("#guide").addEventListener("change", async () => {
   localStorage.setItem(`bistrot:guide:${state.char.region}:${state.char.slug}`, $("#guide").value);
+  if (!state.char.demo) rememberChar(state.char);
   try { await loadGuide($("#guide").value); } catch (e) { status(esc(e.message), "error"); }
 });
 $("#set").addEventListener("change", render);
@@ -945,4 +954,88 @@ function renderTalents() {
     renderTalents();
     refreshTooltips();
   }));
+}
+
+
+// ---------------- i miei personaggi ----------------
+const CHARS_KEY = "bistrot:chars";
+const CLASS_COLOR = { druid: "#ff7c0a", hunter: "#aad372", mage: "#3fc7eb", paladin: "#f48cba", priest: "#ffffff", rogue: "#fff468", shaman: "#0070dd", warlock: "#8788ee", warrior: "#c69b6d" };
+const CLASS_IT = { druid: "Druido", hunter: "Cacciatore", mage: "Mago", paladin: "Paladino", priest: "Sacerdote", rogue: "Ladro", shaman: "Sciamano", warlock: "Stregone", warrior: "Guerriero" };
+
+function loadChars() { try { return JSON.parse(localStorage.getItem(CHARS_KEY) || "[]"); } catch (_) { return []; } }
+function saveChars(list) { try { localStorage.setItem(CHARS_KEY, JSON.stringify(list.slice(0, 12))); } catch (_) { /* pieno */ } }
+
+function rememberChar(c) {
+  const list = loadChars().filter((x) => !(x.region === c.region && x.slug === c.slug));
+  list.unshift({ region: c.region, slug: c.slug, name: c.name, surname: c.surname, cls: (c.class || "").toLowerCase(), level: c.level, at: Date.now() });
+  saveChars(list);
+  renderChars();
+}
+
+function renderChars() {
+  const el = $("#myChars");
+  const list = loadChars();
+  el.hidden = !list.length;
+  if (!list.length) { el.innerHTML = ""; return; }
+  const cur = state.char ? `${state.char.region}:${state.char.slug}` : "";
+  el.innerHTML = `<p class="mychars-title">I tuoi personaggi</p><div class="mychars-list">${list.map((c, i) => `
+    <span class="mychar${`${c.region}:${c.slug}` === cur ? " on" : ""}" style="--cc:${CLASS_COLOR[c.cls] || "var(--gold)"}">
+      <button type="button" class="mychar-go" data-i="${i}">
+        <b>${esc(c.name)}${c.surname ? ` ${esc(c.surname)}` : ""}</b>
+        <span>${esc(CLASS_IT[c.cls] || c.cls)} ${esc(c.level ?? "")} · ${esc(c.region.toUpperCase())}</span>
+      </button>
+      <button type="button" class="mychar-x" data-x="${i}" aria-label="Togli ${esc(c.name)}">×</button>
+    </span>`).join("")}</div>`;
+  el.querySelectorAll("[data-i]").forEach((b) => b.addEventListener("click", () => {
+    const c = loadChars()[+b.dataset.i];
+    if (!c) return;
+    $("#armory").value = `${c.name}${c.surname ? ` ${c.surname}` : ""}`;
+    $("#region").value = c.region;
+    lookup(c.region, c.slug);
+  }));
+  el.querySelectorAll("[data-x]").forEach((b) => b.addEventListener("click", () => {
+    const list2 = loadChars();
+    list2.splice(+b.dataset.x, 1);
+    saveChars(list2);
+    renderChars();
+  }));
+}
+renderChars();
+
+// ---------------- novità nella lista BiS ----------------
+function changesFor(set) {
+  const seen = +(localStorage.getItem(`bistrot:seen:${state.bis.path}`) || 0);
+  return (state.bis.changes || [])
+    .filter((c) => c.set === set.name || c.kind === "set_added" || c.kind === "set_removed")
+    .map((c) => ({ ...c, unseen: +c.id > seen }));
+}
+
+function changeItem(it) {
+  if (!it) return '<span class="muted">—</span>';
+  const ico = it.icon ? `<img class="cur-ico" src="https://wow.zamimg.com/images/wow/icons/tiny/${esc(it.icon)}.gif" alt="" width="15" height="15">` : "";
+  return `${ico}${link(it.t || "item", it.id, it.name, it.quality, true)}`;
+}
+
+function renderNews(set, news) {
+  const el = $("#news");
+  const unseen = news.filter((c) => c.unseen);
+  if (!unseen.length) { el.hidden = true; el.innerHTML = ""; return; }
+  const when = new Date(unseen[0].at).toLocaleDateString("it-IT", { day: "numeric", month: "long" });
+  const line = (c) => {
+    if (c.kind === "set_added") return `<li>Nuova lista nella guida: <b>${esc(c.set)}</b></li>`;
+    if (c.kind === "set_removed") return `<li>Lista tolta dalla guida: <b>${esc(c.set)}</b></li>`;
+    if (c.kind === "added") return `<li><span class="chip">${esc(c.slot)}</span> nuovo: ${changeItem(c.to)}</li>`;
+    if (c.kind === "removed") return `<li><span class="chip">${esc(c.slot)}</span> tolto: ${changeItem(c.from)}</li>`;
+    return `<li><span class="chip">${esc(c.slot)}</span> ${changeItem(c.from)} <span class="arrow">→</span> ${changeItem(c.to)}</li>`;
+  };
+  el.hidden = false;
+  el.innerHTML = `<div class="ov-head"><div><p class="kind">🆕 Novità</p><h2>La lista BiS è cambiata</h2>
+      <p class="muted small">Wowhead ha modificato "${esc(set.name)}" (ultimo cambio rilevato il ${when}).</p></div>
+      <button type="button" id="newsSeen" class="ghost">Ho visto</button></div>
+    <ul class="news-list">${unseen.map(line).join("")}</ul>`;
+  $("#newsSeen").addEventListener("click", () => {
+    const max = Math.max(...(state.bis.changes || []).map((c) => +c.id));
+    localStorage.setItem(`bistrot:seen:${state.bis.path}`, String(max));
+    render();
+  });
 }
