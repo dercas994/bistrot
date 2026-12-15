@@ -43,6 +43,17 @@ function pageStart(token, api) {
         if (j.error) p.log.push(`${path}: ${j.error}`); else j.quests.forEach((q) => quests.add(q));
         p.current++;
         await pause(500);
+        // guida "Enchants & Consumables" della stessa specializzazione
+        const nav = html.replace(/\\\//g, "/").match(/nav-item=(guide\/classes\/[^\s\]"\\]*(?:consumable|enchant)[^\s\]"\\]*)/i);
+        if (nav) {
+          p.total++;
+          p.step = `Consumabili ${path.replace(/\/bis-gear-?/, " ").replace("/", " ")}`;
+          const ch = await fetch(`${WH}/${nav[1]}`).then((r) => r.text());
+          const cj = await send(`${api}?action=upload-consumables&path=${encodeURIComponent(path)}&src=${encodeURIComponent(nav[1])}`, ch);
+          if (cj.error) p.log.push(`consumabili ${path}: ${cj.error}`);
+          p.current++;
+          await pause(500);
+        }
       }
       p.total += quests.size;
       for (const id of quests) {

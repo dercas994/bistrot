@@ -8,12 +8,13 @@
 // Aggiornamento dati Wowhead (solo con gettone temporaneo, vedi tools/aggiorna-bis.js):
 //   POST ?action=upload-guide&path=...   corpo = HTML della guida Wowhead
 //   POST ?action=upload-quest&id=...     corpo = HTML della pagina della quest
+//   POST ?action=upload-consumables&path=<guida BiS>&src=<guida enchants>  corpo = HTML
 //
 // Wowhead non accetta richieste dai server: le pagine le legge un browser vero
 // e le invia qui, dove vengono analizzate e salvate nello schema "bistrot".
 
 import postgres from "npm:postgres@3.4.5";
-import { parseGuide, parseQuest, questIdsOf } from "./parser.js";
+import { parseConsumables, parseGuide, parseQuest, questIdsOf } from "./parser.js";
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { max: 2, prepare: false });
 
@@ -64,7 +65,9 @@ async function getBis(path: string) {
   if (ids.length) {
     for (const q of await sql`select id, data from bistrot.quests where id = any(${ids})`) quests[q.id] = q.data;
   }
-  return { ...describe(path), ...g.data, savedAt: g.updated_at, quests };
+  const [c] = await sql`select data, url, updated_at from bistrot.consumables where path = ${path}`;
+  const consumables = c ? { ...c.data, url: c.url, savedAt: c.updated_at } : null;
+  return { ...describe(path), ...g.data, savedAt: g.updated_at, quests, consumables };
 }
 
 // ---------- caricamento dal browser ----------
@@ -85,6 +88,16 @@ async function uploadGuide(path: string, html: string) {
     values (${path}, ${d.class}, ${d.spec}, ${d.variant}, ${sql.json(data)}, now())
     on conflict (path) do update set data = excluded.data, updated_at = now()`;
   return { path, sets: g.sets.map((s: any) => `${s.name} (${s.rows.length})`), quests: questIdsOf(g) };
+}
+
+async function uploadConsumables(path: string, src: string, html: string) {
+  const c = parseConsumables(html);
+  if (!c.sections.length) throw new HttpError(422, "Nessun incantamento o consumabile trovato");
+  const url = `https://www.wowhead.com/forever/${src}`;
+  await sql`
+    insert into bistrot.consumables (path, url, data, updated_at) values (${path}, ${url}, ${sql.json(c)}, now())
+    on conflict (path) do update set url = excluded.url, data = excluded.data, updated_at = now()`;
+  return { path, sections: c.sections.map((s: any) => `${s.kind} (${s.blocks.length})`) };
 }
 
 async function uploadQuest(id: number, html: string) {
@@ -183,6 +196,13 @@ Deno.serve(async (req) => {
         const path = (u.searchParams.get("path") || "").toLowerCase();
         if (!PATH_RE.test(path)) throw new HttpError(400, "Percorso guida non valido");
         return json(await uploadGuide(path, html));
+      }
+      if (action === "upload-consumables") {
+        const path = (u.searchParams.get("path") || "").toLowerCase();
+        const src = u.searchParams.get("src") || "";
+        if (!PATH_RE.test(path)) throw new HttpError(400, "Percorso guida non valido");
+        if (!/^guide\/classes\/[A-Za-z-]+\/[A-Za-z-]+\/[A-Za-z0-9-]+$/.test(src)) throw new HttpError(400, "Guida consumabili non valida");
+        return json(await uploadConsumables(path, src, html));
       }
       if (action === "upload-quest") {
         const id = Number(u.searchParams.get("id"));

@@ -77,9 +77,10 @@ function refreshTooltips() {
 
 // ---------------- slot ----------------
 const SLOT_RULES = [
+  // l'ordine conta: "Ranged Weapon" è a distanza, non mano principale
+  [/ranged|wand|idol|libram|totem|relic|\bbows?\b|\bguns?\b|crossbow|thrown/i, "RANGED"],
   [/off.?hand|offhand|shield|held in/i, "OFF_HAND"],
   [/main.?hand|weapon|two.?hand|^2h|^1h|staff|mace|sword|dagger|polearm|axe|fist/i, "MAIN_HAND"],
-  [/ranged|wand|idol|libram|totem|relic|bow|gun|crossbow|thrown/i, "RANGED"],
   [/head|helm/i, "HEAD"],
   [/neck|amulet/i, "NECK"],
   [/shoulder/i, "SHOULDER"],

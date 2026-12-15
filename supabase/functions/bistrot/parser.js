@@ -330,3 +330,85 @@ export function questIdsOf(guide) {
     for (const t of src.tokens) if (t.t === "quest") ids.add(t.id);
   return [...ids];
 }
+
+// ---------- guida "Enchants & Consumables" ----------
+// Divide la guida in sezioni (Incantamenti / Consumabili) e, dentro, in blocchi
+// con elenchi e tabelle. Le colonne di commento (note lunghe) restano su Wowhead.
+export function parseConsumables(html) {
+  const md = extractMarkup(html);
+  const entities = extractEntities(html);
+  const title = (html.match(/<h1[^>]*>([^<]+)<\/h1>/) || [])[1]?.trim() || "";
+  const updated = (html.match(/class="date-tip"[^>]*>\s*([\d/]+)/) || [])[1] || null;
+  const HEAD = /\[(h2|h3|minor-heading)([^\]]*)\]([\s\S]*?)\[\/\1\]/g;
+  const heads = [...md.matchAll(HEAD)].map((m) => ({
+    level: m[1] === "h2" ? 2 : 3, toc: attr(m[2], "toc"), text: cleanText(m[3]), start: m.index, end: m.index + m[0].length,
+  }));
+  const sections = [];
+  let sec = null;
+  heads.forEach((h, i) => {
+    const body = md.slice(h.end, heads[i + 1]?.start ?? md.length);
+    const label = cleanText((h.toc && h.toc !== "false" ? h.toc : h.text).replace(/\s+(in|for)\s+.*$/i, "").replace(/^best\s+/i, ""));
+    if (h.level === 2) {
+      const kind = /enchant/i.test(h.text) ? "enchants" : /consum/i.test(h.text) && !/level|stack/i.test(h.text) ? "consumables" : null;
+      sec = kind ? { kind, title: label, blocks: [] } : null;
+      if (sec) sections.push(sec);
+      if (sec) addBlocks(sec, null, body);
+    } else if (sec && !/level|stack/i.test(h.text)) {
+      addBlocks(sec, label, body);
+    }
+  });
+  const used = {};
+  const mark = (t, id) => { (used[t] ||= new Set()).add(String(id)); };
+  const walkTokens = (toks) => toks.forEach((k) => { if (k.id && k.t !== "currency") mark(k.t === "itemcost" ? "item" : k.t, k.id); });
+  for (const s of sections) for (const b of s.blocks) {
+    (b.list || []).forEach(walkTokens);
+    (b.table?.rows || []).forEach((r) => r.forEach(walkTokens));
+  }
+  const ents = {};
+  for (const [t, ids] of Object.entries(used)) {
+    ents[t] = {};
+    for (const id of ids) ents[t][id] = entities[t]?.[id] || { name: "" };
+  }
+  return { title, updated, sections: sections.filter((s) => s.blocks.length), entities: ents };
+}
+
+function cellTokens(cell) {
+  return parseSourceLine(cell.replace(/\r?\n/g, " / ")).tokens;
+}
+
+function addBlocks(sec, heading, body) {
+  const hasEntity = (toks) => toks.some((t) => t.id);
+  // elenchi [ol]/[ul]
+  for (const tag of ["ol", "ul"]) {
+    for (const l of findBlocks(body, tag)) {
+      const items = findBlocks(l.inner, "li").map((li) => cellTokens(li.inner)).filter(hasEntity);
+      if (items.length) sec.blocks.push({ heading, ordered: tag === "ol", list: items });
+    }
+  }
+  // tabelle
+  for (const t of findBlocks(body, "table")) {
+    const rows = parseTableRows(t.inner);
+    if (rows.length < 2) continue;
+    const head = rows[0].map((c) => cleanText(c));
+    if (head.some((h) => /level \d+|leveling/i.test(h))) continue; // tabelle per il livellamento
+    const data = rows.slice(1);
+    // tiene le colonne brevi o con oggetti; scarta le note lunghe
+    const keep = head.map((h, ci) => {
+      if (/note|comment/i.test(h)) return false;
+      const cells = data.map((r) => r[ci] || "");
+      const ents = cells.filter((c) => /\[(item|spell|npc|quest|skill|faction)=/.test(c)).length;
+      const avg = cells.reduce((a, c) => a + cleanText(c.replace(/\[[^\]]*\]/g, "")).length, 0) / (cells.length || 1);
+      return ents > 0 || avg < 45;
+    });
+    const out = data.map((r) => r.map((c, ci) => (keep[ci] ? cellTokens(c) : null)).filter((c) => c !== null));
+    const h2 = head.filter((_, ci) => keep[ci]);
+    if (out.some((r) => r.some(hasEntity))) sec.blocks.push({ heading, table: { head: h2, rows: out } });
+  }
+}
+
+// Link alla guida "Enchants & Consumables" dalla barra di navigazione della guida BiS.
+export function consumablesPathOf(html) {
+  const md = extractMarkup(html);
+  const m = md.match(/\[nav-item=(guide\/classes\/[^\s\]]*(?:consumable|enchant)[^\s\]]*)/i);
+  return m ? m[1] : null;
+}

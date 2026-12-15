@@ -44,6 +44,16 @@ async function aggiornaBisRun(token, opts) {
     if (r.error) log.push(`ERRORE ${path}: ${r.error}`);
     else { log.push(`${path}: ${r.sets.join(", ")}`); r.quests.forEach((q) => quests.add(q)); }
     await pause(opts.delay ?? 600);
+    const nav = html.replace(/\\\//g, "/").match(/nav-item=(guide\/classes\/[^\s\]"\\]*(?:consumable|enchant)[^\s\]"\\]*)/i);
+    if (nav) {
+      prog.step = `consumabili ${path}`;
+      const ch = await fetch(`${WH}/${nav[1]}`).then((r) => r.text());
+      const c = await fetch(`${API}?action=upload-consumables&path=${encodeURIComponent(path)}&src=${encodeURIComponent(nav[1])}`, {
+        method: "POST", headers: { "x-upload-token": token, "content-type": "text/plain" }, body: ch,
+      }).then((r) => r.json());
+      if (c.error) log.push(`ERRORE consumabili ${path}: ${c.error}`);
+      await pause(opts.delay ?? 600);
+    }
   }
 
   // 3. Quest (per ricostruire le catene).
