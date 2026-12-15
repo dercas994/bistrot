@@ -5,7 +5,7 @@
 const API = "https://gnrkfohmrcjuakqyihxx.supabase.co/functions/v1/bistrot";
 const WH = "https://www.wowhead.com/forever"; // sempre la versione Forever!
 
-const $ = (s) => document.querySelector(s);
+const $ = (s, root = document) => root.querySelector(s);
 const unesc = (s) => { const t = document.createElement("textarea"); t.innerHTML = String(s ?? ""); return t.value; };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -189,21 +189,47 @@ function buildPlan(rows) {
 }
 
 // ---------------- rendering ----------------
-function pieceLine(p) {
-  const { row, current, currentRank } = p.r;
-  const id = row.entity.id;
-  const cur = current.length
-    ? `<span class="now">Ora: ${current.map((c) => link("item", c.id, c.name, QUALITY[c.quality])).join(", ")}${currentRank ? ` <em class="rank">(${esc(currentRank)} su Wowhead)</em>` : ""}</span>`
-    : `<span class="now">Ora: slot vuoto</span>`;
-  return `<div class="piece">
-    ${icon(id)}
-    <div><div><span class="slot">${esc(row.slot)}</span> ${entLink(row.entity.t, id)}</div>${cur}</div>
+const SLOT_ORDER = ["HEAD", "NECK", "SHOULDER", "BACK", "CHEST", "WRIST", "HANDS", "WAIST", "LEGS", "FEET", "FINGER", "TRINKET", "MAIN_HAND", "OFF_HAND", "RANGED"];
+const TYPE = {
+  zone: { ico: "🏰", label: "Istanza" },
+  quest: { ico: "📜", label: "Quest" },
+  questtext: { ico: "📜", label: "Quest" },
+  craft: { ico: "🔨", label: "Da craftare" },
+  vendor: { ico: "🛒", label: "Da comprare" },
+  rep: { ico: "🤝", label: "Reputazione" },
+  drop: { ico: "⚔️", label: "Drop" },
+  other: { ico: "❔", label: "Da verificare" },
+};
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+function slotName(r) {
+  if (!r.key) return r.row.slot;
+  const n = (r.row.slot.match(/\d/) || [])[0];
+  return SLOT_IT[r.key] + ((r.key === "FINGER" || r.key === "TRINKET") && n ? ` ${n}` : "");
+}
+
+function nowText(r) {
+  const cur = r.current.map((c) => link("item", c.id, c.name, QUALITY[c.quality])).join(", ");
+  if (!r.current.length) return `<span class="muted">Slot vuoto</span>`;
+  const rank = r.currentRank ? ` <span class="chip amber">già ${esc(r.currentRank)}</span>` : "";
+  return `<span class="muted">Al posto di</span> ${cur}${rank}`;
+}
+
+function pieceRow(p, extra = "") {
+  const r = p.r;
+  return `<div class="piece" id="piece-${r.idx}">
+    ${icon(r.row.entity.id) || '<span class="icon ph"></span>'}
+    <div class="piece-main">
+      <div class="piece-title">${entLink(r.row.entity.t, r.row.entity.id)} <span class="chip">${esc(slotName(r))}</span></div>
+      <div class="piece-now">${nowText(r)}</div>
+      ${extra ? `<div class="piece-src">${extra}</div>` : ""}
+    </div>
   </div>`;
 }
 
 function questChain(qid) {
   const q = state.bis.quests?.[qid];
-  if (!q) return `<p class="meta">${entLink("quest", qid)} · catena non disponibile, apri la quest su Wowhead.</p>`;
+  if (!q) return `<p class="muted small">Catena non disponibile: apri la quest su Wowhead.</p>`;
   const steps = q.series?.length ? q.series : [{ id: q.id, name: q.name, current: true }];
   const info = [
     q.start && `Inizia da ${link(q.start.t, q.start.id, q.start.name)}`,
@@ -211,58 +237,90 @@ function questChain(qid) {
     q.side && q.side !== "Both" && `${q.side === "Alliance" ? "Alleanza" : q.side === "Horde" ? "Orda" : q.side}`,
     q.type && esc(q.type),
   ].filter(Boolean).join(" · ");
-  return `<ol class="chain">${steps.map((s) =>
-    `<li class="${s.current ? "final" : ""}">${link("quest", s.id, s.name)}${s.current ? ' <span class="tag">dà il pezzo</span>' : ""}</li>`).join("")}</ol>
-    ${info ? `<p class="meta">${info}</p>` : ""}`;
+  return `<div class="sub"><p class="sub-title">Catena di quest${steps.length > 1 ? ` · ${steps.length} passaggi` : ""}</p>
+    <ol class="chain">${steps.map((s) =>
+      `<li class="${s.current ? "final" : ""}">${link("quest", s.id, s.name)}${s.current ? ' <span class="chip gold">dà il pezzo</span>' : ""}</li>`).join("")}</ol>
+    ${info ? `<p class="muted small">${info}</p>` : ""}</div>`;
 }
 
-function sourceBlock(r) {
-  return r.row.sources.map((s) => `<div class="src">${renderTokens(s.tokens)}</div>`).join("");
+function sourceBlock(r, kinds) {
+  return r.row.sources.filter((s) => !kinds || kinds.includes(s.kind))
+    .map((s) => `<div>${renderTokens(s.tokens)}</div>`).join("");
 }
 
-function renderActivity(a, i) {
+function stepTitle(a) {
+  if (a.type === "zone") return ent("zone", a.zone).name || a.title;
+  if (a.type === "quest") return ent("quest", a.quest).name || a.title;
+  return a.title;
+}
+
+function renderStep(a, i) {
   let body = "";
   if (a.type === "zone") {
-    // pezzi raggruppati per boss
     const byBoss = new Map();
     for (const p of a.pieces) {
       const k = p.npc ? `npc:${p.npc}` : "zona";
       if (!byBoss.has(k)) byBoss.set(k, []);
       byBoss.get(k).push(p);
     }
-    body = [...byBoss.entries()].map(([k, ps]) => `
-      <div class="boss">
-        <h4>${k === "zona" ? "Drop casuale nell'istanza" : entLink("npc", +k.slice(4))}</h4>
-        ${ps.map(pieceLine).join("")}
-      </div>`).join("");
+    body = `<p class="muted small">${entLink("zone", a.zone)} · ${plural(a.pieces.length, "pezzo", "pezzi")} in un'unica visita</p>` +
+      [...byBoss.entries()].map(([k, ps]) => `<div class="sub">
+        <p class="sub-title">${k === "zona" ? "Drop casuale nell'istanza" : `Boss: ${entLink("npc", +k.slice(4))}`}</p>
+        ${ps.map((p) => pieceRow(p)).join("")}</div>`).join("");
   } else if (a.type === "quest") {
-    body = a.pieces.map(pieceLine).join("") + questChain(a.quest);
+    body = a.pieces.map((p) => pieceRow(p)).join("") + questChain(a.quest);
   } else if (a.type === "craft") {
     const mats = new Map();
     body = a.pieces.map((p) => {
       const line = p.r.row.sources.find((x) => x.kind === "craft") || p.r.row.sources[0];
-      const toks = line.tokens;
-      const si = toks.findIndex((t) => t.t === "skill");
-      if (si >= 0) for (const t of toks.slice(si + 1)) if (t.t === "item") mats.set(t.id, (mats.get(t.id) || 0) + (t.qty || 1));
-      return `${pieceLine(p)}<div class="src indent">${sourceBlock(p.r)}</div>`;
+      const si = line.tokens.findIndex((t) => t.t === "skill");
+      if (si >= 0) for (const t of line.tokens.slice(si + 1)) if (t.t === "item") mats.set(t.id, (mats.get(t.id) || 0) + (t.qty || 1));
+      return pieceRow(p, sourceBlock(p.r));
     }).join("");
     if (mats.size) {
-      body += `<details class="shopping" open><summary>Lista della spesa (${mats.size} materiali)</summary>
-        <ul>${[...mats.entries()].map(([id, n]) => `<li><b>${n}×</b> ${entLink("item", id)}</li>`).join("")}</ul></details>`;
+      body += `<div class="sub"><p class="sub-title">Lista della spesa · ${plural(mats.size, "materiale", "materiali")}</p>
+        <ul class="mats">${[...mats.entries()].map(([id, n]) => `<li><b>${n}×</b> ${entLink("item", id)}</li>`).join("")}</ul></div>`;
     }
   } else {
-    body = a.pieces.map((p) => `${pieceLine(p)}<div class="src indent">${sourceBlock(p.r)}</div>`).join("");
-    if (a.type === "questtext") body += `<p class="meta">Wowhead indica la quest solo a parole: controlla la guida per la catena completa.</p>`;
+    body = a.pieces.map((p) => pieceRow(p, sourceBlock(p.r))).join("");
+    if (a.type === "questtext") body += `<p class="muted small">Wowhead indica la quest solo a parole: controlla la guida per la catena completa.</p>`;
   }
-  const title = a.type === "zone" ? entLink("zone", a.zone)
-    : a.type === "quest" ? entLink("quest", a.quest)
-    : a.type === "rep" && a.title ? esc(a.title) : esc(a.title);
-  const TYPE_IT = { zone: "Istanza", quest: "Quest", questtext: "Quest", craft: "Craft", vendor: "Acquisto", rep: "Reputazione", drop: "Drop", other: "Da verificare" };
-  return `<section class="card activity ${a.type}" id="act-${i}">
-    <header><span class="badge">${i + 1}</span><div><p class="kind">${TYPE_IT[a.type]}</p><h3>${title}</h3></div>
-    <span class="count">${a.pieces.length} ${a.pieces.length === 1 ? "pezzo" : "pezzi"}</span></header>
-    ${body}
-  </section>`;
+  const t = TYPE[a.type];
+  const minis = a.pieces.map((p) => icon(p.r.row.entity.id)).join("");
+  return `<details class="step ${a.type}" id="step-${i}"${i === 0 ? " open" : ""}>
+    <summary>
+      <span class="num">${i + 1}</span>
+      <span class="st"><span class="kind">${t.ico} ${t.label}</span><strong>${esc(stepTitle(a))}</strong></span>
+      <span class="minis">${minis}</span>
+      <span class="count">${plural(a.pieces.length, "pezzo", "pezzi")}</span>
+    </summary>
+    <div class="step-body">${body}</div>
+  </details>`;
+}
+
+function renderOverview(set, rows) {
+  const ok = rows.filter((r) => r.status === "ok").length;
+  const close = rows.filter((r) => r.status === "close").length;
+  const sorted = [...rows].sort((a, b) => (SLOT_ORDER.indexOf(a.key) + 99) % 99 - (SLOT_ORDER.indexOf(b.key) + 99) % 99 || a.idx - b.idx);
+  const ST = { ok: "✓", close: "~", missing: "✗", unknown: "?" };
+  const TIP = { ok: "hai il BiS", close: "hai un'alternativa buona", missing: "da prendere", unknown: "da verificare" };
+  const tiles = sorted.map((r) => {
+    const bis = ent("item", r.row.entity.id).name || "";
+    return `<button type="button" class="tile ${r.status}" data-piece="${r.idx}" title="${esc(slotName(r))}: ${esc(bis)} (${TIP[r.status]})">
+      ${icon(r.row.entity.id) || '<span class="icon ph"></span>'}
+      <span class="tile-slot">${esc(slotName(r))}</span>
+      <span class="tile-st">${ST[r.status]}</span>
+    </button>`;
+  }).join("");
+  const pct = (n) => `${Math.round((n / rows.length) * 100)}%`;
+  return `<div class="ov-head">
+      <div><h2>Il tuo set</h2><p class="muted small">Lista: ${esc(set.name)}</p></div>
+      <div class="ov-score"><b>${ok}<small>/${rows.length}</small></b><span>pezzi BiS</span></div>
+    </div>
+    <div class="pbar"><i class="ok" style="width:${pct(ok)}"></i><i class="close" style="width:${pct(close)}"></i></div>
+    <p class="legend"><span class="dot ok"></span>Hai il BiS <span class="dot close"></span>Alternativa buona <span class="dot missing"></span>Da prendere
+      <span class="muted">· tocca uno slot per vedere dove si prende</span></p>
+    <div class="slot-grid">${tiles}</div>`;
 }
 
 function renderCharacter() {
@@ -295,32 +353,39 @@ function renderPickers(selectedPath, selectedSet) {
 
 function render() {
   const set = state.bis.sets[+$("#set").value || 0];
-  const rows = analyse(set, state.char);
-  const ok = rows.filter((r) => r.status === "ok").length;
-  const close = rows.filter((r) => r.status === "close").length;
+  const rows = analyse(set, state.char).map((r, idx) => ({ ...r, idx }));
   const plan = buildPlan(rows);
+  const stepOf = {};
+  plan.forEach((a, i) => a.pieces.forEach((p) => { stepOf[p.r.idx] = i; }));
 
-  $("#summary").innerHTML = `
-    <div class="stat"><b>${ok}/${rows.length}</b><span>pezzi BiS già indossati</span></div>
-    <div class="stat"><b>${rows.length - ok}</b><span>da recuperare</span></div>
-    <div class="stat"><b>${close}</b><span>dove hai già un'alternativa buona</span></div>
-    <div class="stat"><b>${plan.filter((a) => a.type === "zone").length}</b><span>istanze da visitare</span></div>`;
+  $("#overview").innerHTML = renderOverview(set, rows);
 
-  $("#route").innerHTML = plan.length
-    ? plan.map((a, i) => `<li><a href="#act-${i}">${a.type === "zone" ? esc(ent("zone", a.zone).name || a.title) : esc(a.title)}</a>
-        <span class="meta">${a.pieces.length} ${a.pieces.length === 1 ? "pezzo" : "pezzi"} · ${a.pieces.map((p) => esc(p.r.row.slot)).join(", ")}</span></li>`).join("")
-    : `<li class="done">Hai già tutto il set. Complimenti, chef!</li>`;
+  $("#routeHead").innerHTML = plan.length
+    ? `<h2>Il percorso</h2><p class="muted small">${plural(plan.length, "tappa", "tappe")}, in ordine: prima quelle che ti danno più pezzi in un colpo solo.</p>`
+    : `<h2>Il percorso</h2><p>Hai già tutto il set. Complimenti, chef! 🍽️</p>`;
+  $("#plan").innerHTML = plan.map(renderStep).join("");
 
-  $("#plan").innerHTML = plan.map(renderActivity).join("");
+  const okRows = rows.filter((r) => r.status === "ok");
+  $("#doneList").innerHTML = okRows.length
+    ? `<details class="card done-list"><summary>✓ Già a posto · ${plural(okRows.length, "pezzo", "pezzi")}</summary>
+        ${okRows.map((r) => pieceRow({ r })).join("")}</details>`
+    : "";
 
-  const LABEL = { ok: "✓ BiS", missing: "Manca", close: "Alternativa", unknown: "?" };
-  $("#slots").innerHTML = `<thead><tr><th>Slot</th><th>BiS</th><th>Indossi</th><th>Stato</th></tr></thead><tbody>${rows.map((r) => `
-    <tr class="${r.status}">
-      <td>${esc(r.row.slot)}</td>
-      <td>${entLink(r.row.entity.t, r.row.entity.id)}</td>
-      <td>${r.current.length ? r.current.map((c) => link("item", c.id, c.name, QUALITY[c.quality])).join("<br>") : "—"}</td>
-      <td><span class="pill ${r.status}">${LABEL[r.status]}${r.status === "close" ? ` · ${esc(r.currentRank)}` : ""}</span></td>
-    </tr>`).join("")}</tbody>`;
+  $("#overview").querySelectorAll(".tile").forEach((t) => t.addEventListener("click", () => {
+    const idx = +t.dataset.piece;
+    let target;
+    if (stepOf[idx] !== undefined) {
+      const st = $(`#step-${stepOf[idx]}`);
+      st.open = true;
+      target = $(`#piece-${idx}`, st) || st;
+    } else {
+      const d = $("#doneList details");
+      if (d) { d.open = true; target = $(`#piece-${idx}`); }
+    }
+    target?.scrollIntoView({ behavior: "smooth", block: "center" });
+    target?.classList.add("flash");
+    setTimeout(() => target?.classList.remove("flash"), 1400);
+  }));
 
   renderRaid();
   refreshTooltips();
