@@ -328,8 +328,8 @@ function renderOverview(set, rows) {
       <div class="ov-score"><b>${ok}<small>/${rows.length}</small></b><span>pezzi BiS</span></div>
     </div>
     <div class="pbar"><i class="ok" style="width:${pct(ok)}"></i><i class="close" style="width:${pct(close)}"></i></div>
-    <p class="legend"><span class="dot ok"></span>Hai il BiS <span class="dot close"></span>Alternativa buona <span class="dot missing"></span>Da prendere
-      <span class="muted">· tocca uno slot per vedere dove si prende</span></p>
+    <p class="legend"><span><i class="dot ok"></i>Hai il BiS</span><span><i class="dot close"></i>Alternativa buona</span><span><i class="dot missing"></i>Da prendere</span>
+      <span class="muted">Tocca uno slot per vedere dove si prende</span></p>
     <div class="slot-grid">${tiles}</div>`;
 }
 

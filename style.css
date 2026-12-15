@@ -224,7 +224,8 @@ main > *, #gearView > *, #raidView > * { min-width: 0; }
 .pbar .ok { background: var(--green); }
 .pbar .close { background: var(--amber); }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; font-size: .8rem; margin: 0 0 14px; }
-.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: -8px; }
+.legend > span { white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
 .dot.ok { background: var(--green); } .dot.close { background: var(--amber); } .dot.missing { background: #d9675b; }
 
 .slot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
