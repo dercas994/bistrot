@@ -48,6 +48,17 @@ function pageStart(token, api) {
         await pause(900);
         // guida "Enchants & Consumables" della stessa specializzazione
         const nav = html.replace(/\\\//g, "/").match(/nav-item=(guide\/classes\/[^\s\]"\\]*(?:consumable|enchant)[^\s\]"\\]*)/i);
+        // guida "Stat Priority" della stessa specializzazione
+        const snav = html.replace(/\\\//g, "/").match(/nav-item=(guide\/classes\/[^\s\]"\\]*stat[^\s\]"\\]*)/i);
+        if (snav) {
+          p.total++;
+          p.step = `Statistiche ${path.replace(/\/bis-gear-?/, " ").replace("/", " ")}`;
+          const sh = await fetch(`${WH}/${snav[1]}`).then((r) => r.text());
+          const sj = await send(`${api}?action=upload-stats&path=${encodeURIComponent(path)}&src=${encodeURIComponent(snav[1])}`, sh);
+          if (sj.error) p.log.push(`statistiche ${path}: ${sj.error}`);
+          p.current++;
+          await pause(900);
+        }
         // guida "Talent Builds" della stessa specializzazione
         const tnav = html.replace(/\\\//g, "/").match(/nav-item=(guide\/classes\/[^\s\]"\\]*talent[^\s\]"\\]*)/i);
         if (tnav) {

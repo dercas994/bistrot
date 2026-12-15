@@ -226,17 +226,18 @@ async function bnet(region: string, path: string, optional = false) {
 
 // Statistiche del personaggio (forma variabile tra versioni del gioco: prendo i numeri principali).
 function summarizeStats(x: any) {
-  const v = (o: any) => (o && typeof o === "object" ? (o.effective ?? o.value ?? o.rating ?? null) : typeof o === "number" ? o : null);
-  const out: Record<string, number | null> = {
-    health: x.health ?? null, power: x.power ?? null,
-    str: v(x.strength), agi: v(x.agility), int: v(x.intellect), sta: v(x.stamina), spi: v(x.spirit),
-    sp: x.spell_power ?? null, ap: v(x.attack_power) ?? x.attack_power ?? null,
-    spellCrit: x.spell_crit?.value ?? null, meleeCrit: x.melee_crit?.value ?? null, rangedCrit: x.ranged_crit?.value ?? null,
-    spellHaste: x.spell_haste?.value ?? null, meleeHaste: x.melee_haste?.value ?? null,
+  const eff = (o: any) => (o && typeof o === "object" ? (o.effective ?? o.value ?? null) : typeof o === "number" ? o : null);
+  return {
+    health: x.health ?? null, power: x.power ?? null, powerType: x.power_type?.name ?? null,
+    str: eff(x.strength), agi: eff(x.agility), int: eff(x.intellect), sta: eff(x.stamina), spi: eff(x.spirit),
+    sp: x.spell_power ?? null, heal: x.spell_healing ?? null, ap: x.attack_power ?? null, rap: x.ranged_attack_power ?? null,
+    spellCrit: eff(x.spell_crit), meleeCrit: eff(x.melee_crit), rangedCrit: eff(x.ranged_crit),
+    spellHaste: eff(x.spell_haste), meleeHaste: eff(x.melee_haste),
+    spellHit: eff(x.spell_hit), meleeHit: eff(x.melee_hit), rangedHit: eff(x.ranged_hit),
+    expertise: x.expertise ?? null, splpen: x.spell_penetration ?? null,
     mp5: x.mana_regen ?? null, mp5Combat: x.mana_regen_combat ?? null,
-    armor: v(x.armor), dodge: x.dodge?.value ?? null, parry: x.parry?.value ?? null, block: x.block?.value ?? null, defense: v(x.defense),
+    armor: eff(x.armor), defense: eff(x.defense), dodge: eff(x.dodge), parry: eff(x.parry), block: eff(x.block),
   };
-  return out;
 }
 
 const charCache = new Map<string, { at: number; data: unknown }>();
@@ -261,7 +262,10 @@ async function getCharacter(region: string, slug: string) {
     quality: it.quality?.type,
     ilvl: it.level?.value ?? null,
     enchants: (it.enchantments || []).map((e: any) => e.display_string).filter(Boolean),
-    stats: Object.fromEntries((it.stats || []).filter((x: any) => x.type?.type && typeof x.value === "number").map((x: any) => [x.type.type, x.value])),
+    stats: {
+      ...Object.fromEntries((it.stats || []).filter((x: any) => x.type?.type && typeof x.value === "number").map((x: any) => [x.type.type, x.value])),
+      ...(it.armor?.value ? { ARMOR: it.armor.value } : {}),
+    },
     enchantments: (it.enchantments || []).map((e: any) => ({
       id: e.enchantment_id ?? null,
       text: e.display_string ?? null,

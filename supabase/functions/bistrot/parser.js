@@ -539,7 +539,7 @@ const WH_STAT = {
   str: "str", agi: "agi", sta: "sta", int: "int", spi: "spi",
   splpwr: "sp", splheal: "heal", spldmg: "spelldmg",
   critstrkrtng: "crit", hitrtng: "hit", hastertng: "haste", manargn: "mp5",
-  atkpwr: "ap", rgdatkpwr: "ap", feratkpwr: "ap", defrtng: "def", dodgertng: "dodge", exprtng: "exp", splpen: "splpen",
+  atkpwr: "ap", rgdatkpwr: "ap", feratkpwr: "ap", armor: "armor", armorbonus: "armor", blockrtng: "block", block: "blockval", parryrtng: "parry", defrtng: "def", dodgertng: "dodge", exprtng: "exp", splpen: "splpen",
 };
 const PCT_TO_RATING = { mlecritstrkpct: ["crit", 14], rgdcritstrkpct: ["crit", 14], splcritstrkpct: ["crit", 14], mlehitpct: ["hit", 10], rgdhitpct: ["hit", 10], splhitpct: ["hit", 8] };
 
