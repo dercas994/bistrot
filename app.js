@@ -242,9 +242,12 @@ function buildPlan(rows) {
     }
   }
   const ORDER = { zone: 0, quest: 1, questtext: 2, craft: 3, vendor: 4, drop: 5, rep: 6, other: 7 };
+  const G = state.gains;
+  for (const a of acts.values()) a.gain = G ? a.pieces.reduce((s, p) => s + Math.max(0, G[p.r.idx] || 0), 0) : null;
   return [...acts.values()].sort((a, b) =>
     (a.type === "other") - (b.type === "other") ||
-    b.pieces.length - a.pieces.length || ORDER[a.type] - ORDER[b.type] || a.title.localeCompare(b.title));
+    (G ? (b.gain - a.gain) || b.pieces.length - a.pieces.length : b.pieces.length - a.pieces.length) ||
+    ORDER[a.type] - ORDER[b.type] || a.title.localeCompare(b.title));
 }
 
 // ---------------- rendering ----------------
@@ -287,7 +290,7 @@ function pieceRow(p, extra = "") {
   return `<div class="piece" id="piece-${r.idx}">
     ${icon(r.row.entity.id) || '<span class="icon ph"></span>'}
     <div class="piece-main">
-      <div class="piece-title">${entLink(r.row.entity.t, r.row.entity.id, true)} <span class="chip">${esc(slotName(r))}</span></div>
+      <div class="piece-title">${entLink(r.row.entity.t, r.row.entity.id, true)} <span class="chip">${esc(slotName(r))}</span> ${r.status !== "ok" ? gainChip(state.gains?.[r.idx]) : ""}</div>
       <div class="piece-now">${nowText(r)}</div>
       ${extra ? `<div class="piece-src">${extra}</div>` : ""}
     </div>
@@ -375,7 +378,7 @@ function renderStep(a, i) {
       <span class="num">${i + 1}</span>
       <span class="st"><span class="kind">${t.ico} ${t.label}</span><strong>${esc(stepTitle(a))}</strong></span>
       <span class="minis">${minis}</span>
-      <span class="count">${plural(a.pieces.length, "pezzo", "pezzi")}</span>
+      <span class="count">${a.gain ? `<b class="gain-txt">+${a.gain.toFixed(1)}%</b> · ` : ""}${plural(a.pieces.length, "pezzo", "pezzi")}</span>
     </summary>
     <div class="step-body">${body}</div>
   </details>`;
@@ -437,6 +440,7 @@ function renderPickers(selectedPath, selectedSet) {
 function render() {
   const set = state.bis.sets[+$("#set").value || 0];
   const rows = analyse(set, state.char).map((r, idx) => ({ ...r, idx }));
+  state.gains = computeGains(rows);
   const plan = buildPlan(rows);
   const stepOf = {};
   plan.forEach((a, i) => a.pieces.forEach((p) => { stepOf[p.r.idx] = i; }));
@@ -451,7 +455,7 @@ function render() {
   });
 
   $("#routeHead").innerHTML = plan.length
-    ? `<h2>Il percorso</h2><p class="muted small">${plural(plan.length, "tappa", "tappe")}, in ordine: prima quelle che ti danno più pezzi in un colpo solo.</p>`
+    ? `<h2>Il percorso</h2><p class="muted small">${plural(plan.length, "tappa", "tappe")}, in ordine: ${state.gains ? "prima quelle che migliorano di più il personaggio (stima dalla priorità delle statistiche)" : "prima quelle che ti danno più pezzi in un colpo solo"}.</p>`
     : `<h2>Il percorso</h2><p>Hai già tutto il set. Complimenti, chef! 🍽️</p>`;
   $("#plan").innerHTML = plan.map(renderStep).join("");
 
@@ -480,6 +484,7 @@ function render() {
   renderRaid();
   renderEnchants();
   renderTalents();
+  renderStats();
   refreshTooltips();
   saveUrl();
 }
@@ -558,7 +563,7 @@ function renderRaid() {
   update();
 }
 
-const VIEWS = ["gearView", "raidView", "enchView", "talView"];
+const VIEWS = ["gearView", "statView", "raidView", "enchView", "talView"];
 document.querySelectorAll(".tabs [data-view]").forEach((b) => b.addEventListener("click", () => {
   document.querySelectorAll(".tabs [data-view]").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
   for (const v of VIEWS) $(`#${v}`).hidden = b.dataset.view !== v;
@@ -1065,4 +1070,163 @@ function renderNews(set, news) {
     localStorage.setItem(`bistrot:seen:${state.bis.path}`, String(max));
     render();
   });
+}
+
+// ---------------- statistiche e valore dei pezzi ----------------
+// Il valore è una STIMA: peso dalla posizione nella priorità di Wowhead × "costo" della
+// statistica sugli oggetti (1 di rating vale meno di 1 % di critico, ecc.).
+const STAT_COST = { str: 1, agi: 1, sta: 1, int: 1, spi: 1, sp: 0.86, heal: 0.45, spelldmg: 0.86, crit: 1, hit: 1, haste: 1, mp5: 2.5, ap: 0.5, def: 1, dodge: 1, parry: 1, block: 1, blockval: 0.65, exp: 1, splpen: 0.8, armor: 0.07 };
+const STAT_IT = { str: "Forza", agi: "Agilità", sta: "Stamina", int: "Intelletto", spi: "Spirito", sp: "Potere magico", heal: "Cure", spelldmg: "Danno magico", crit: "Critico", hit: "Colpire", haste: "Celerità", mp5: "Mana ogni 5 s", ap: "Potere d'attacco", def: "Difesa", dodge: "Schivata", parry: "Parata", block: "Blocco", blockval: "Valore di blocco", exp: "Expertise", splpen: "Penetrazione", armor: "Armatura", wskill: "Abilità con l'arma", avoid: "Elusione" };
+// stat della priorità → statistiche degli oggetti che la forniscono
+const PRIO_TO_ITEM = { heal: ["heal", "sp"], sp: ["sp", "spelldmg"], ap: ["ap"], avoid: ["dodge", "parry"], wskill: [] };
+
+function blizzStatsToKeys(stats) {
+  const out = {};
+  const add = (k, v) => { out[k] = (out[k] || 0) + v; };
+  for (const [t, v] of Object.entries(stats || {})) {
+    const T = t.toUpperCase();
+    if (T === "INTELLECT") add("int", v); else if (T === "STAMINA") add("sta", v); else if (T === "SPIRIT") add("spi", v);
+    else if (T === "STRENGTH") add("str", v); else if (T === "AGILITY") add("agi", v);
+    else if (T === "SPELL_POWER") add("sp", v); else if (T === "SPELL_HEALING_DONE") add("heal", v); else if (T === "SPELL_DAMAGE_DONE") add("spelldmg", v);
+    else if (/CRIT/.test(T)) add("crit", v); else if (/HIT/.test(T)) add("hit", v); else if (/HASTE/.test(T)) add("haste", v);
+    else if (/ATTACK_POWER/.test(T)) add("ap", v); else if (/DEFENSE/.test(T)) add("def", v); else if (/DODGE/.test(T)) add("dodge", v);
+    else if (/PARRY/.test(T)) add("parry", v); else if (T === "BLOCK_VALUE") add("blockval", v); else if (/BLOCK/.test(T)) add("block", v);
+    else if (/EXPERTISE/.test(T)) add("exp", v); else if (/PENETRATION/.test(T)) add("splpen", v);
+    else if (/MANA_REGEN|MP5/.test(T)) add("mp5", v); else if (T === "ARMOR") add("armor", v);
+  }
+  return out;
+}
+
+const isCasterPrio = (list) => list.items.some((x) => (x.stats || [x.stat]).some((s) => s === "sp" || s === "heal"));
+
+// Valore attuale del personaggio per una voce con cap (Difesa, Colpire %, Expertise).
+function capCurrent(item, caster) {
+  const st = state.char?.statistics;
+  if (!st || !item.cap) return null;
+  if (item.stat === "def") return st.defense;
+  if (item.stat === "hit") return caster ? st.spellHit : st.meleeHit;
+  if (item.stat === "exp") return st.expertise;
+  return null;
+}
+
+function currentPrioList() {
+  const sp = state.bis?.statPriority;
+  if (!sp?.lists?.length) return null;
+  const i = Math.min(state.prioSel || 0, sp.lists.length - 1);
+  return sp.lists[i];
+}
+
+// Pesi per statistica degli oggetti, tenendo conto dei cap già raggiunti.
+function statWeights(list) {
+  if (!list) return null;
+  const caster = isCasterPrio(list);
+  const items = list.items.filter((x) => x.stat);
+  const n = items.length;
+  const w = {};
+  items.forEach((it, i) => {
+    const weight = n > 1 ? 1 - (0.7 * i) / (n - 1) : 1;
+    const keys = (it.stats?.length ? it.stats : [it.stat]).flatMap((k) => PRIO_TO_ITEM[k] || [k]);
+    const cur = capCurrent(it, caster);
+    let ww = weight;
+    if (it.cap && !it.after && cur !== null && cur >= it.cap.value) {
+      // cap raggiunto: vale come la voce "dopo il cap", se c'è, altrimenti poco
+      const later = items.slice(i + 1).find((x) => x.stat === it.stat && x.after);
+      ww = later ? 1 - (0.7 * items.indexOf(later)) / Math.max(1, n - 1) : 0.1;
+    }
+    if (it.after) {
+      if (cur !== null && it.cap && cur < it.cap.value) return; // non ancora al cap: conta la voce "prima"
+    }
+    for (const k of keys) if (w[k] === undefined || ww > w[k]) w[k] = ww;
+  });
+  return w;
+}
+
+function scoreStats(stats, w) {
+  let s = 0;
+  for (const [k, v] of Object.entries(stats || {})) if (w[k]) s += v * (STAT_COST[k] ?? 1) * w[k];
+  return s;
+}
+
+// Guadagno stimato di ogni riga mancante, in % sul valore dell'equipaggiamento attuale.
+function computeGains(rows) {
+  const w = statWeights(currentPrioList());
+  if (!w || !state.char?.equipped?.length || state.char.demo) return null;
+  const total = state.char.equipped.reduce((a, it) => a + scoreStats(blizzStatsToKeys(it.stats), w), 0);
+  if (!total) return null;
+  const gains = {};
+  for (const r of rows) {
+    if (r.status === "ok") continue;
+    const bis = ent("item", r.row.entity.id).stats;
+    if (!bis) continue;
+    const cur = r.twoHand ? 0 : (r.current[0] ? scoreStats(blizzStatsToKeys(r.current[0].stats), w) : 0);
+    gains[r.idx] = ((scoreStats(bis, w) - cur) / total) * 100;
+  }
+  return gains;
+}
+
+const gainChip = (g) => g === undefined ? "" : g > 0.05
+  ? `<span class="chip gain">+${g.toFixed(1)}%</span>` : `<span class="chip">≈ 0</span>`;
+
+// ---------------- scheda Statistiche ----------------
+function renderStats() {
+  const el = $("#statView");
+  const sp = state.bis.statPriority;
+  if (!sp?.lists?.length) {
+    el.innerHTML = `<section class="card"><h2>Statistiche</h2><p>La priorità delle statistiche di questa specializzazione non è ancora stata scaricata: premi <b>Aggiorna i BiS</b>.</p></section>`;
+    return;
+  }
+  const list = currentPrioList();
+  const caster = isCasterPrio(list);
+  const st = state.char.statistics || {};
+  // somme: equipaggiamento attuale vs set BiS scelto
+  const mine = {};
+  for (const it of state.char.equipped || []) for (const [k, v] of Object.entries(blizzStatsToKeys(it.stats))) mine[k] = (mine[k] || 0) + v;
+  const bis = {};
+  const set = state.bis.sets[+$("#set").value || 0];
+  for (const r of set.rows) for (const [k, v] of Object.entries(ent("item", r.row?.entity?.id ?? r.entity.id).stats || {})) bis[k] = (bis[k] || 0) + v;
+  const sum = (obj, keys) => keys.reduce((a, k) => a + (obj[k] || 0), 0);
+
+  const rows = list.items.map((it, i) => {
+    const keys = it.stat ? (it.stats?.length ? it.stats : [it.stat]).flatMap((k) => PRIO_TO_ITEM[k] || [k]) : [];
+    const m = sum(mine, keys), b = sum(bis, keys);
+    const pct = b > 0 ? Math.min(100, Math.round((m / b) * 100)) : null;
+    let capHtml = "";
+    if (it.cap) {
+      const cur = capCurrent(it, caster);
+      const unit = it.cap.unit === "%" ? "%" : "";
+      if (cur === null || cur === undefined) capHtml = `<div class="cap muted">Cap ${it.cap.value}${unit}: valore attuale non disponibile dall'armory</div>`;
+      else {
+        const ok = cur >= it.cap.value;
+        const p = Math.min(100, Math.round((cur / it.cap.value) * 100));
+        capHtml = `<div class="cap ${ok ? "ok" : "low"}"><span>${it.after ? "Dopo il cap" : "Cap"} ${it.cap.value}${unit}: hai <b>${+cur.toFixed(2)}${unit}</b> ${ok ? "✓" : `· mancano ${+(it.cap.value - cur).toFixed(2)}${unit}`}</span>
+          <div class="rbar${ok ? " done" : ""}"><i style="width:${p}%"></i></div></div>`;
+      }
+    }
+    const cmp = keys.length && (m || b) ? `<div class="cmp"><span>Dai pezzi: <b>${Math.round(m)}</b> · col set BiS: <b>${Math.round(b)}</b></span>
+      ${pct !== null ? `<div class="rbar${pct >= 90 ? " done" : ""}"><i style="width:${pct}%"></i></div>` : ""}</div>` : "";
+    return { i, it, pct, html: `<li class="prio">
+      <span class="num">${i + 1}</span>
+      <div class="prio-main"><b>${esc(it.text)}</b>${it.stat ? ` <span class="muted small">${esc(STAT_IT[it.stat] || "")}</span>` : ""}${capHtml}${cmp}</div></li>` };
+  });
+  // dove sei più indietro: tra le prime 5 voci con confronto
+  const weak = rows.slice(0, 6).filter((r) => r.pct !== null && r.pct < 75).sort((a, b) => a.pct - b.pct).slice(0, 2);
+  const weakHtml = weak.length
+    ? `<p class="weak">⚠️ Dove sei più indietro: ${weak.map((r) => `<b>${esc(r.it.text)}</b> (${r.pct}% del set BiS)`).join(", ")}.</p>` : "";
+  const chips = sp.lists.length > 1 ? `<div class="builds">${sp.lists.map((l, i) => `<button type="button" class="build${l === list ? " on" : ""}" data-prio="${i}"><b>${esc(l.name)}</b><span>${l.items.length} voci</span></button>`).join("")}</div>` : "";
+  const now = [
+    st.health && `Salute ${st.health}`, st.power && `${st.powerType === "Mana" ? "Mana" : "Risorsa"} ${st.power}`,
+    caster ? st.heal && `Cure +${st.heal}` : st.ap && `Potere d'attacco ${st.ap}`,
+    caster ? st.sp && `Potere magico +${st.sp}` : null,
+    caster ? st.spellCrit !== undefined && st.spellCrit !== null && `Critico magico ${(+st.spellCrit).toFixed(1)}%` : st.meleeCrit && `Critico ${(+st.meleeCrit).toFixed(1)}%`,
+    st.mp5 && caster && `MP5 ${st.mp5Combat ?? "?"} in combattimento`, st.armor && `Armatura ${st.armor}`, st.defense && `Difesa ${st.defense}`,
+  ].filter(Boolean).map((x) => `<span class="chip">${x}</span>`).join(" ");
+  el.innerHTML = `<section class="card"><h2>Statistiche</h2>
+      <p class="muted small">Ordine di importanza secondo Wowhead, con i cap, confrontato con il tuo personaggio.</p>
+      ${chips}${weakHtml}
+      ${now ? `<p class="now-stats">${now}</p>` : ""}
+      <p class="meta">Fonte: <a href="${esc(sp.url)}" target="_blank" rel="noopener">${esc(unesc(sp.title) || "guida Wowhead")}</a></p></section>
+    <section class="card"><ol class="prio-list">${rows.map((r) => r.html).join("")}</ol>
+      <p class="meta">"Dai pezzi" somma le statistiche dei pezzi che indossi; "col set BiS" quelle della lista scelta (${esc(set.name)}). Le statistiche totali dipendono anche da talenti e buff.
+      Il "+X%" sui pezzi nell'Equipaggiamento è una stima basata su quest'ordine.</p></section>`;
+  el.querySelectorAll("[data-prio]").forEach((b) => b.addEventListener("click", () => { state.prioSel = +b.dataset.prio; render(); }));
 }
