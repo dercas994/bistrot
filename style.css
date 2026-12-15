@@ -97,6 +97,13 @@ button:hover { filter: brightness(1.08); }
 .raid table { width: 100%; border-collapse: collapse; font-size: .9rem; }
 .raid th, .raid td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .raid th { color: var(--muted); font-weight: 600; }
+.raid td.chk, .raid th.chk { width: 34px; text-align: center; }
+.raid td.chk input { width: 18px; height: 18px; accent-color: var(--gold); cursor: pointer; }
+.raid tr.checked td:not(.chk) { opacity: .45; }
+.raid-head { display: flex; align-items: flex-start; gap: 10px; }
+.raid-head > div { flex: 1; }
+.progress { color: var(--gold); font-weight: 600; font-size: .9rem; white-space: nowrap; }
+.raid-tools { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin-top: 12px; flex-wrap: wrap; }
 .checklist { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
 .checklist label { display: flex; gap: 10px; align-items: flex-start; color: var(--cream); font-weight: 400; font-size: .95rem; cursor: pointer; }
 .checklist input { width: 18px; height: 18px; accent-color: var(--gold); margin-top: 2px; flex: none; }
@@ -178,6 +185,13 @@ footer { text-align: center; color: var(--muted); font-size: .8rem; padding: 0 1
 .raid table { width: 100%; border-collapse: collapse; font-size: .9rem; }
 .raid th, .raid td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .raid th { color: var(--muted); font-weight: 600; }
+.raid td.chk, .raid th.chk { width: 34px; text-align: center; }
+.raid td.chk input { width: 18px; height: 18px; accent-color: var(--gold); cursor: pointer; }
+.raid tr.checked td:not(.chk) { opacity: .45; }
+.raid-head { display: flex; align-items: flex-start; gap: 10px; }
+.raid-head > div { flex: 1; }
+.progress { color: var(--gold); font-weight: 600; font-size: .9rem; white-space: nowrap; }
+.raid-tools { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin-top: 12px; flex-wrap: wrap; }
 .checklist { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
 .checklist label { display: flex; gap: 10px; align-items: flex-start; color: var(--cream); font-weight: 400; font-size: .95rem; cursor: pointer; }
 .checklist input { width: 18px; height: 18px; accent-color: var(--gold); margin-top: 2px; flex: none; }

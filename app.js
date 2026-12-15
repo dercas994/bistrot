@@ -352,21 +352,47 @@ function renderRaid() {
         return `${h}<ul class="checklist">${items}</ul>`;
       }
       const t = b.table;
-      return `${h}<div class="table-wrap"><table><thead><tr>${t.head.map((x) => `<th>${esc(x)}</th>`).join("")}</tr></thead>
-        <tbody>${t.rows.map((r) => `<tr>${r.map((cell) => `<td>${renderTokens(cell)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+      const rows = t.rows.map((r) => {
+        const id = `c${n++}`;
+        return `<tr class="${done[id] ? "checked" : ""}"><td class="chk"><input type="checkbox" data-check="${id}"${done[id] ? " checked" : ""} aria-label="Fatto"></td>
+          ${r.map((cell) => `<td>${renderTokens(cell)}</td>`).join("")}</tr>`;
+      }).join("");
+      return `${h}<div class="table-wrap"><table><thead><tr><th class="chk">✓</th>${t.head.map((x) => `<th>${esc(x)}</th>`).join("")}</tr></thead>
+        <tbody>${rows}</tbody></table></div>`;
     }).join("");
     const title = s.kind === "consumables" ? "Consumabili" : "Incantamenti";
-    return `<section class="card raid"><p class="kind">${title}</p><h2>${esc(s.title)}</h2>${blocks}</section>`;
+    return `<section class="card raid" data-section><header class="raid-head"><div><p class="kind">${title}</p><h2>${esc(s.title)}</h2></div>
+      <span class="progress" data-progress></span></header>${blocks}</section>`;
   }).join("");
   const saved = c.updated ? ` · aggiornata da Wowhead il ${esc(c.updated)}` : "";
   el.innerHTML = `<section class="card"><h2>Pronto per il raid</h2>
     <p class="meta">Flask, elisir, cibi, pozioni, buff per le armi e incantamenti consigliati per questa specializzazione.
     Spunta quello che hai già in borsa: BiStrot se lo ricorda per questo personaggio.</p>
-    <p class="meta">Fonte e spiegazioni: <a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(unesc(c.title) || "guida Wowhead")}</a>${saved}</p></section>${body}`;
+    <p class="meta">Fonte e spiegazioni: <a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(unesc(c.title) || "guida Wowhead")}</a>${saved}</p>
+    <div class="raid-tools"><span id="raidTotal" class="progress"></span>
+      <button type="button" id="raidReset" class="ghost">Ricomincia (nuovo raid)</button></div></section>${body}`;
+  const update = () => {
+    el.querySelectorAll("[data-section]").forEach((sec) => {
+      const all = sec.querySelectorAll("[data-check]");
+      const ok = [...all].filter((x) => x.checked).length;
+      sec.querySelector("[data-progress]").textContent = all.length ? `${ok}/${all.length}` : "";
+    });
+    const all = el.querySelectorAll("[data-check]");
+    const ok = [...all].filter((x) => x.checked).length;
+    $("#raidTotal").textContent = `Pronti: ${ok} di ${all.length}`;
+  };
   el.querySelectorAll("[data-check]").forEach((cb) => cb.addEventListener("change", () => {
     done[cb.dataset.check] = cb.checked;
+    cb.closest("tr")?.classList.toggle("checked", cb.checked);
     localStorage.setItem(keyBase, JSON.stringify(done));
+    update();
   }));
+  $("#raidReset").addEventListener("click", () => {
+    localStorage.removeItem(keyBase);
+    renderRaid();
+    refreshTooltips();
+  });
+  update();
 }
 
 document.querySelectorAll(".tabs [data-view]").forEach((b) => b.addEventListener("click", () => {
