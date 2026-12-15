@@ -827,7 +827,7 @@ function renderEnchants() {
         const items = key ? (eq[key] || []) : [];
         const ench = items.flatMap((i) => (i.enchantments || []).filter((e) => e.slot !== "TEMPORARY"));
         let st, cur = "";
-        if (!key) st = "na";
+        if (!key || !recs.length) st = "na";
         else if (key === "MAIN_HAND" && mh && ((/2h|two/i.test(label) && !is2h) || (/1h|one/i.test(label) && is2h))) st = "skip";
         else if (key === "OFF_HAND" && is2h) st = "skip";
         else if (!items.length) st = "empty";
@@ -903,7 +903,7 @@ function renderTalents() {
   const myPts = tt ? tt.map((t) => t.talents.reduce((a, x) => a + (mine.get(x.id) || 0), 0)) : (state.char.trees || []).map((t) => t.points);
 
   const chips = scored.map((s) => `<button type="button" class="build${s.i === state.talSel ? " on" : ""}" data-build="${s.i}">
-      <b>${esc(s.b.name)}</b><span>${s.pts.join("/")}${s.b.section ? ` · ${esc(s.b.section)}` : ""}</span>
+      <b>${esc(s.b.name)}</b><span>${s.pts.join("/")}${s.b.section && !s.b.name.startsWith(s.b.section) ? ` · ${esc(s.b.section)}` : ""}</span>
       ${hasMine && tt && s.i === closest ? '<em>la più vicina a te</em>' : ""}</button>`).join("");
 
   let detail = "";
@@ -920,7 +920,7 @@ function renderTalents() {
           if (st === "extra") extra += x.have - x.want;
           const ico = x.t.icon ? `<img class="ticon" src="https://wow.zamimg.com/images/wow/icons/medium/${esc(x.t.icon)}.jpg" alt="" loading="lazy">` : "";
           const nums = hasMine ? `<span class="tn">${x.have}<small>/${x.want}</small></span>` : `<span class="tn">${x.want}<small>/${x.t.max ?? "?"}</small></span>`;
-          return `<li class="t-${st}">${ico}<span class="tname">${x.t.spell ? link("spell", x.t.spell, x.t.name, undefined, true) : esc(x.t.name)}</span>${nums}</li>`;
+          return `<li class="t-${st}">${ico}<span class="tname">${x.t.spell ? `<a class="wh" href="${whUrl("spell", x.t.spell)}" target="_blank" rel="noopener" data-wh-icon-added="true" data-wh-rename-link="true">${esc(x.t.name)}</a>` : esc(x.t.name)}</span>${nums}</li>`;
         }).join("");
       return `<div class="tree"><h3>${esc(treeNames[ti] || `Albero ${ti + 1}`)} <span class="muted">${hasMine ? `${myPts[ti]} → ` : ""}${sel.pts[ti]}</span></h3><ul class="tlist">${rows || '<li class="muted">nessun punto</li>'}</ul></div>`;
     }).join("");
