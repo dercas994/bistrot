@@ -366,3 +366,18 @@ tr.e-skip td, tr.e-na td { opacity: .55; }
 .news-list { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 6px; font-size: .92rem; }
 .news-list .arrow { color: var(--gold); margin: 0 4px; }
 .tile-new { position: absolute; top: 5px; left: 5px; font-size: .58rem; font-weight: 800; letter-spacing: .04em; background: var(--gold); color: #24170a; border-radius: 4px; padding: 0 4px; }
+
+/* talenti: cosa cambiare */
+.tchanges { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+.tc { background: #1c150f; border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; }
+.tc h4 { margin: 0 0 6px; font: 700 1rem Fraunces, serif; display: flex; justify-content: space-between; }
+.tc h4 span { font: 600 .8rem Inter, sans-serif; color: var(--muted); }
+.tc.add { border-color: #5a4217; } .tc.rem { border-color: #5a2a24; }
+.tc ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.tc li { display: grid; grid-template-columns: 1fr auto; column-gap: 10px; align-items: baseline; }
+.tc li .from { grid-column: 1 / -1; font-size: .78rem; color: var(--muted); }
+.tc b.plus { color: var(--amber); font-size: 1.05rem; } .tc b.minus { color: #f19b8f; font-size: 1.05rem; }
+.fullbuild { margin-top: 14px; }
+.fullbuild summary { cursor: pointer; font-weight: 600; }
+.tlist .you { font-size: .75rem; color: var(--amber); border: 1px solid #5a4217; border-radius: 999px; padding: 0 6px; white-space: nowrap; }
+@media (max-width: 640px) { .tchanges { grid-template-columns: 1fr; } }

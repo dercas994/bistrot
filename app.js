@@ -917,27 +917,42 @@ function renderTalents() {
 
   let detail = "";
   if (tt) {
-    let missing = 0, extra = 0;
+    const tname = (t) => t.spell
+      ? `<a class="wh" href="${whUrl("spell", t.spell)}" target="_blank" rel="noopener" data-wh-rename-link="true">${esc(t.name)}</a>`
+      : esc(t.name);
+    const add = [], rem = [];
     const cols = sel.dec.map((tree, ti) => {
       const map = new Map(tree.filter((x) => x.t).map((x) => [x.t.id, x.points]));
       const rows = [...tt[ti].talents].sort((a, b) => a.row - b.row || a.col - b.col)
-        .map((t) => ({ t, want: map.get(t.id) || 0, have: mine.get(t.id) || 0 }))
-        .filter((x) => x.want || x.have)
-        .map((x) => {
-          const st = !hasMine ? "plan" : x.have === x.want ? "ok" : x.have < x.want ? "missing" : "extra";
-          if (st === "missing") missing += x.want - x.have;
-          if (st === "extra") extra += x.have - x.want;
-          const ico = x.t.icon ? `<img class="ticon" src="https://wow.zamimg.com/images/wow/icons/medium/${esc(x.t.icon)}.jpg" alt="" loading="lazy">` : "";
-          const nums = hasMine ? `<span class="tn">${x.have}<small>/${x.want}</small></span>` : `<span class="tn">${x.want}<small>/${x.t.max ?? "?"}</small></span>`;
-          return `<li class="t-${st}">${ico}<span class="tname">${x.t.spell ? `<a class="wh" href="${whUrl("spell", x.t.spell)}" target="_blank" rel="noopener" data-wh-icon-added="true" data-wh-rename-link="true">${esc(x.t.name)}</a>` : esc(x.t.name)}</span>${nums}</li>`;
-        }).join("");
-      return `<div class="tree"><h3>${esc(treeNames[ti] || `Albero ${ti + 1}`)} <span class="muted">${hasMine ? `${myPts[ti]} → ` : ""}${sel.pts[ti]}</span></h3><ul class="tlist">${rows || '<li class="muted">nessun punto</li>'}</ul></div>`;
+        .map((t) => ({ t, want: map.get(t.id) || 0, have: mine.get(t.id) || 0 }));
+      for (const x of rows) {
+        if (!hasMine) continue;
+        if (x.have < x.want) add.push({ ...x, tree: treeNames[ti] });
+        if (x.have > x.want) rem.push({ ...x, tree: treeNames[ti] });
+      }
+      const lis = rows.filter((x) => x.want).map((x) => {
+        const diff = hasMine && x.have !== x.want ? ` <span class="you">tu: ${x.have}</span>` : "";
+        const st = !hasMine ? "plan" : x.have === x.want ? "ok" : "missing";
+        return `<li class="t-${st}"><span class="tname">${tname(x.t)}</span>${diff}<span class="tn">${x.want}<small>/${x.t.max ?? "?"}</small></span></li>`;
+      }).join("");
+      return `<div class="tree"><h3>${esc(treeNames[ti] || `Albero ${ti + 1}`)} <span class="muted">${sel.pts[ti]} punti</span></h3>
+        <ul class="tlist">${lis || '<li class="muted">nessun punto</li>'}</ul></div>`;
     }).join("");
-    const sum = !hasMine ? `<p class="meta">Il personaggio non ha talenti da confrontare: ecco la build completa.</p>`
-      : missing === 0 && extra === 0 ? `<p class="ok-txt"><b>✓ I tuoi talenti sono identici a questa build.</b></p>`
-      : `<p>Per passare a questa build: <b>${missing}</b> punti da mettere <span class="muted">(in giallo)</span> e <b>${extra}</b> da togliere <span class="muted">(in rosso)</span>.
-         I numeri sono <i>tuoi / build</i>.</p>`;
-    detail = `${sum}<div class="trees">${cols}</div>`;
+    const nAdd = add.reduce((s, x) => s + x.want - x.have, 0);
+    const nRem = rem.reduce((s, x) => s + x.have - x.want, 0);
+    const item = (x, sign) => `<li><span class="tname">${tname(x.t)} <span class="muted">· ${esc(x.tree)}</span></span>
+      <b class="${sign > 0 ? "plus" : "minus"}">${sign > 0 ? "+" : "−"}${Math.abs(x.want - x.have)}</b>
+      <span class="from">da ${x.have} a ${x.want}</span></li>`;
+    let todo;
+    if (!hasMine) todo = `<p class="meta">Questo personaggio non ha talenti da confrontare: sotto trovi la build completa.</p>`;
+    else if (!add.length && !rem.length) todo = `<p class="ok-txt"><b>✓ I tuoi talenti sono già identici a questa build.</b></p>`;
+    else todo = `<div class="tchanges">
+        <div class="tc add"><h4>➕ Da aggiungere <span>${nAdd} ${nAdd === 1 ? "punto" : "punti"}</span></h4><ul>${add.map((x) => item(x, 1)).join("") || '<li class="muted">niente</li>'}</ul></div>
+        <div class="tc rem"><h4>➖ Da togliere <span>${nRem} ${nRem === 1 ? "punto" : "punti"}</span></h4><ul>${rem.map((x) => item(x, -1)).join("") || '<li class="muted">niente</li>'}</ul></div>
+      </div>`;
+    detail = `${todo}<details class="fullbuild"${hasMine && (add.length || rem.length) ? "" : " open"}>
+        <summary>Build completa, albero per albero <span class="muted">(punti della build / massimo)</span></summary>
+        <div class="trees">${cols}</div></details>`;
   } else {
     detail = `<p class="meta">Per il confronto talento per talento servono gli alberi della classe: arrivano con il prossimo "Aggiorna i BiS".</p>`;
   }
