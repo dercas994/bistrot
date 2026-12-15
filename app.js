@@ -62,7 +62,7 @@ function money(copper) {
 function renderTokens(tokens) {
   return tokens.map((t) => {
     switch (t.t) {
-      case "text": return esc(t.v);
+      case "text": return esc(t.v.replace(/\[\/?[a-z-]+(?:[ =][^\]]*)?\]/gi, "").trim());
       case "money": return money(t.v);
       case "currency": return `${t.qty} × ${link("currency", t.id, "valuta")}`;
       case "itemcost": return `${t.qty} × ${entLink("item", t.id)}`;
@@ -153,7 +153,7 @@ function buildPlan(rows) {
     const srcs = r.row.sources;
     const kinds = srcs.map((s) => s.kind);
     const all = srcs.flatMap((s) => s.tokens);
-    const first = srcs[0]?.kind || "other";
+    const first = kinds.includes("craft") ? "craft" : (srcs[0]?.kind || "other");
     const zone = all.find((t) => t.t === "zone");
     const npc = all.find((t) => t.t === "npc");
     if ((first === "drop" || first === "zonedrop") && zone) {
@@ -238,10 +238,11 @@ function renderActivity(a, i) {
   } else if (a.type === "craft") {
     const mats = new Map();
     body = a.pieces.map((p) => {
-      const toks = p.r.row.sources[0].tokens;
-      const after = toks.slice(toks.findIndex((t) => t.t === "skill" || /:/.test(t.v || "")) + 1);
-      for (const t of after) if (t.t === "item") mats.set(t.id, (mats.get(t.id) || 0) + (t.qty || 1));
-      return `${pieceLine(p)}<div class="src indent">${renderTokens(toks)}</div>`;
+      const line = p.r.row.sources.find((x) => x.kind === "craft") || p.r.row.sources[0];
+      const toks = line.tokens;
+      const si = toks.findIndex((t) => t.t === "skill");
+      if (si >= 0) for (const t of toks.slice(si + 1)) if (t.t === "item") mats.set(t.id, (mats.get(t.id) || 0) + (t.qty || 1));
+      return `${pieceLine(p)}<div class="src indent">${sourceBlock(p.r)}</div>`;
     }).join("");
     if (mats.size) {
       body += `<details class="shopping" open><summary>Lista della spesa (${mats.size} materiali)</summary>
