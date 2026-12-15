@@ -26,6 +26,7 @@ function pageStart(token, api) {
     const r = await fetch(url, { method: "POST", headers: { "x-upload-token": token, "content-type": "text/plain" }, body: html });
     const j = await r.json().catch(() => ({ error: `Errore ${r.status}` }));
     if (r.status === 401) throw new Error("Codice BiStrot non valido o scaduto");
+    if (r.status === 409) throw new Error(j.error);
     return j;
   };
   (async () => {
@@ -44,7 +45,7 @@ function pageStart(token, api) {
         if (j.error) p.log.push(`${path}: ${j.error}`);
         else { j.quests.forEach((q) => quests.add(q)); (j.items || []).forEach((it) => items.add(it)); }
         p.current++;
-        await pause(500);
+        await pause(900);
         // guida "Enchants & Consumables" della stessa specializzazione
         const nav = html.replace(/\\\//g, "/").match(/nav-item=(guide\/classes\/[^\s\]"\\]*(?:consumable|enchant)[^\s\]"\\]*)/i);
         if (nav) {
@@ -54,27 +55,32 @@ function pageStart(token, api) {
           const cj = await send(`${api}?action=upload-consumables&path=${encodeURIComponent(path)}&src=${encodeURIComponent(nav[1])}`, ch);
           if (cj.error) p.log.push(`consumabili ${path}: ${cj.error}`);
           p.current++;
-          await pause(500);
+          await pause(900);
         }
       }
-      // oggetti-fonte (casse, token): da quali quest arrivano
-      p.total += items.size;
-      for (const id of items) {
+      const stale = async (kind, set) => set.size
+        ? await fetch(`${api}?action=stale&kind=${kind}&ids=${[...set].join(",")}`).then((r) => r.json()).catch(() => [...set])
+        : [];
+      // oggetti-fonte (casse, token): da quali quest arrivano (solo se mancanti o vecchi)
+      const itemList = await stale("item", items);
+      p.total += itemList.length;
+      for (const id of itemList) {
         p.step = `Fonte oggetto ${id}`;
         const html = await fetch(`${WH}/item=${id}`).then((r) => r.text());
         const j = await send(`${api}?action=upload-item&id=${id}`, html);
         if (j.error) p.log.push(`oggetto ${id}: ${j.error}`); else (j.quests || []).forEach((q) => quests.add(q));
         p.current++;
-        await pause(400);
+        await pause(900);
       }
-      p.total += quests.size;
-      for (const id of quests) {
+      const questList = await stale("quest", quests);
+      p.total += questList.length;
+      for (const id of questList) {
         p.step = `Catena quest ${id}`;
         const html = await fetch(`${WH}/quest=${id}`).then((r) => r.text());
         const j = await send(`${api}?action=upload-quest&id=${id}`, html);
         if (j.error) p.log.push(`quest ${id}: ${j.error}`);
         p.current++;
-        await pause(400);
+        await pause(900);
       }
       p.step = "Fatto";
     } catch (e) {

@@ -15,7 +15,7 @@
 // e le invia qui, dove vengono analizzate e salvate nello schema "bistrot".
 
 import postgres from "npm:postgres@3.4.5";
-import { parseConsumables, parseGuide, parseItemPage, parseQuest, questIdsOf, tokenItemsOf } from "./parser.js";
+import { isChallenge, parseConsumables, parseGuide, parseItemPage, parseQuest, questIdsOf, tokenItemsOf } from "./parser.js";
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { max: 2, prepare: false });
 
@@ -207,6 +207,9 @@ Deno.serve(async (req) => {
       await checkToken(req);
       const html = await req.text();
       if (html.length < 1000) throw new HttpError(400, "Pagina vuota");
+      if (isChallenge(html)) {
+        throw new HttpError(409, "Wowhead ha chiesto una verifica anti-bot: aggiornamento fermato. Apri wowhead.com, aspetta qualche minuto e riprova.");
+      }
       if (action === "upload-guide") {
         const path = (u.searchParams.get("path") || "").toLowerCase();
         if (!PATH_RE.test(path)) throw new HttpError(400, "Percorso guida non valido");
@@ -233,6 +236,18 @@ Deno.serve(async (req) => {
     }
 
     if (action === "guides") return json(await listGuides(), 200, 300);
+
+    // Quali quest/oggetti vanno (ri)letti: mancanti, vecchi o rovinati.
+    if (action === "stale") {
+      const kind = u.searchParams.get("kind");
+      const ids = (u.searchParams.get("ids") || "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 500);
+      if (!ids.length || !["quest", "item"].includes(kind || "")) return json([]);
+      const fresh = kind === "quest"
+        ? await sql`select id from bistrot.quests where id = any(${ids}) and updated_at > now() - interval '14 days' and data->>'name' not ilike '%javascript is disabled%' and data->>'name' <> ''`
+        : await sql`select id from bistrot.items where id = any(${ids}) and updated_at > now() - interval '14 days' and data->>'name' not ilike '%javascript is disabled%'`;
+      const ok = new Set(fresh.map((r) => r.id));
+      return json(ids.filter((i) => !ok.has(i)));
+    }
 
     if (action === "bis") {
       const path = (u.searchParams.get("path") || "").toLowerCase();

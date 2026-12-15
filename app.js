@@ -273,7 +273,8 @@ function pieceRow(p, extra = "") {
 }
 
 function questChain(qid) {
-  const q = state.bis.quests?.[qid];
+  let q = state.bis.quests?.[qid];
+  if (q && /javascript is disabled/i.test(q.name || "")) q = null;
   if (!q) return `<p class="muted small">Catena non disponibile: apri la quest su Wowhead.</p>`;
   const steps = q.series?.length ? q.series : [{ id: q.id, name: q.name, current: true }];
   const info = [

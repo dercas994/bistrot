@@ -455,3 +455,11 @@ export function parseItemPage(html, id) {
   const droppedBy = listview(html, "dropped-by").slice(0, 10).map((n) => ({ id: n.id, name: n.name }));
   return { id, name, rewardFrom, soldBy, containedIn, droppedBy };
 }
+
+// Pagina di verifica anti-bot al posto del contenuto vero.
+export function isChallenge(html) {
+  const title = (html.match(/<title>([^<]*)<\/title>/i) || [])[1] || "";
+  if (/just a moment|javascript is disabled|attention required|verify you are human/i.test(title)) return true;
+  if (/<h1[^>]*>\s*JavaScript is disabled/i.test(html)) return true;
+  return html.length < 15000 && !/WH\.(markup|Gatherer)/.test(html);
+}

@@ -44,7 +44,7 @@ async function aggiornaBisRun(token, opts) {
     }).then((r) => r.json());
     if (r.error) log.push(`ERRORE ${path}: ${r.error}`);
     else { log.push(`${path}: ${r.sets.join(", ")}`); r.quests.forEach((q) => quests.add(q)); (r.items || []).forEach((it) => items.add(it)); }
-    await pause(opts.delay ?? 600);
+    await pause(opts.delay ?? 900);
     const nav = html.replace(/\\\//g, "/").match(/nav-item=(guide\/classes\/[^\s\]"\\]*(?:consumable|enchant)[^\s\]"\\]*)/i);
     if (nav) {
       prog.step = `consumabili ${path}`;
@@ -53,31 +53,35 @@ async function aggiornaBisRun(token, opts) {
         method: "POST", headers: { "x-upload-token": token, "content-type": "text/plain" }, body: ch,
       }).then((r) => r.json());
       if (c.error) log.push(`ERRORE consumabili ${path}: ${c.error}`);
-      await pause(opts.delay ?? 600);
+      await pause(opts.delay ?? 900);
     }
   }
 
-  // Oggetti-fonte (casse, token): da quali quest arrivano.
-  for (const id of items) {
+  const stale = async (kind, set) => set.size
+    ? await fetch(`${API}?action=stale&kind=${kind}&ids=${[...set].join(",")}`).then((r) => r.json()).catch(() => [...set])
+    : [];
+  // Oggetti-fonte (casse, token): da quali quest arrivano (solo se mancanti o vecchi).
+  for (const id of await stale("item", items)) {
     prog.step = `oggetto ${id}`;
     const html = await fetch(`${WH}/item=${id}`).then((r) => r.text());
     const r = await fetch(`${API}?action=upload-item&id=${id}`, {
       method: "POST", headers: { "x-upload-token": token, "content-type": "text/plain" }, body: html,
     }).then((r) => r.json());
     if (r.error) log.push(`ERRORE oggetto ${id}: ${r.error}`); else (r.quests || []).forEach((q) => quests.add(q));
-    await pause(opts.delay ?? 600);
+    await pause(opts.delay ?? 900);
   }
 
   // 3. Quest (per ricostruire le catene).
   let ok = 0;
-  for (const id of quests) {
+  for (const id of await stale("quest", quests)) {
     prog.step = `quest ${id}`;
     const html = await fetch(`${WH}/quest=${id}`).then((r) => r.text());
     const r = await fetch(`${API}?action=upload-quest&id=${id}`, {
       method: "POST", headers: { "x-upload-token": token, "content-type": "text/plain" }, body: html,
     }).then((r) => r.json());
+    if (r.error && /verifica/.test(r.error)) throw new Error(r.error);
     if (r.error) log.push(`ERRORE quest ${id}: ${r.error}`); else ok++;
-    await pause(opts.delay ?? 600);
+    await pause(opts.delay ?? 900);
   }
   log.push(`Quest salvate: ${ok}/${quests.size}`);
   prog.done = true;
