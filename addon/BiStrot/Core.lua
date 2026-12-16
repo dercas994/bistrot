@@ -519,6 +519,7 @@ local function lineButton(i)
   local b = frame.lines[i]
   if b then return b end
   b = CreateFrame("Button", nil, frame.child)
+  b:SetFrameLevel(frame.child:GetFrameLevel() + 1)
   b.fs = b:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
   b.fs:SetPoint("TOPLEFT")
   b.fs:SetWidth(450)
@@ -664,6 +665,9 @@ local function buildFrame()
   end)
   frame.scroll = scroll
   frame.lines = {}
+  -- sopra lo sfondo del riquadro interno (Inset) del template, che altrimenti copre il testo
+  scroll:SetFrameLevel((frame.Inset and frame.Inset:GetFrameLevel() or frame:GetFrameLevel()) + 5)
+  frame.child:SetFrameLevel(scroll:GetFrameLevel() + 1)
 
   frame.scanBtn = button(frame, "Aggiorna prezzi", 130, function()
     if not scan.open then msg("apri prima la casa d'aste."); return end
@@ -743,6 +747,14 @@ end
 function BiStrot_Slash(arg)
   arg = (arg or ""):lower()
   if arg == "versione" or arg == "version" then msg("versione dei dati " .. tostring(DATA.version)); return end
+  if arg == "debug" then
+    if not frame then buildFrame() end
+    local n, first = 0, nil
+    for _, b in ipairs(frame.lines or {}) do if b:IsShown() then n = n + 1; first = first or b.fs:GetText() end end
+    msg(("debug: righe %d, prima riga: %s, livelli finestra %d / testo %d / inset %s, area %dx%d"):format(n, tostring(first), frame:GetFrameLevel(),
+      frame.scroll:GetFrameLevel(), frame.Inset and frame.Inset:GetFrameLevel() or "-", frame.scroll:GetWidth() or 0, frame.scroll:GetHeight() or 0))
+    return
+  end
   if arg == "icona" then
     BiStrotDB.hideIcon = not BiStrotDB.hideIcon
     if BiStrotMinimapButton then BiStrotMinimapButton:SetShown(not BiStrotDB.hideIcon) elseif not BiStrotDB.hideIcon then minimapButton() end
