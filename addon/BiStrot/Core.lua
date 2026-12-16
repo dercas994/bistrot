@@ -1056,8 +1056,10 @@ local function toggle()
   if not ok then msg("|cffe06060errore nell'aprire la finestra:|r " .. tostring(err)) end
 end
 
--- usata anche dal menu addon della minimappa (AddonCompartment nel .toc)
+-- usata anche dal menu addon della minimappa (AddonCompartment nel .toc) e dalla scorciatoia da tastiera
 function BiStrot_Toggle() toggle() end
+BINDING_HEADER_BISTROT = "BiStrot"
+BINDING_NAME_BISTROT_TOGGLE = "Apri/chiudi BiStrot"
 function BiStrot_OnEnter(_, btn)
   GameTooltip:SetOwner(btn or UIParent, "ANCHOR_LEFT")
   GameTooltip:AddLine("BiStrot")
@@ -1067,6 +1069,28 @@ end
 function BiStrot_OnLeave() GameTooltip:Hide() end
 
 -- ---------------------------------------------------------------- icona sulla minimappa
+-- Se c'è LibDBIcon (EllesmereUI, ElvUI e quasi tutte le interfacce la caricano) si usa quella:
+-- l'icona finisce dove l'interfaccia raccoglie le icone degli addon. Altrimenti icona propria.
+local function registerLDB()
+  local LS = _G.LibStub
+  if not LS then return false end
+  local LDB = LS("LibDataBroker-1.1", true)
+  local DBI = LS("LibDBIcon-1.0", true)
+  if not LDB then return false end
+  local obj = LDB:NewDataObject("BiStrot", {
+    type = "launcher", label = "BiStrot", icon = "Interface\\Icons\\INV_Misc_Food_15",
+    OnClick = function() toggle() end,
+    OnTooltipShow = function(tt)
+      tt:AddLine("BiStrot")
+      tt:AddLine("Clic: apri/chiudi la finestra", 1, 1, 1)
+    end,
+  })
+  if not DBI then return true end -- c'è un pannello LDB (Titan, ChocolateBar...), basta così
+  BiStrotDB.ldbIcon = BiStrotDB.ldbIcon or { hide = BiStrotDB.hideIcon or false }
+  DBI:Register("BiStrot", obj, BiStrotDB.ldbIcon)
+  return true, DBI
+end
+
 local function minimapButton()
   if not Minimap or BiStrotDB.hideIcon then return end
   local b = CreateFrame("Button", "BiStrotMinimapButton", Minimap)
@@ -1119,6 +1143,11 @@ function BiStrot_Slash(arg)
   end
   if arg == "icona" then
     BiStrotDB.hideIcon = not BiStrotDB.hideIcon
+    local DBI = _G.LibStub and _G.LibStub("LibDBIcon-1.0", true)
+    if DBI and BiStrotDB.ldbIcon then
+      BiStrotDB.ldbIcon.hide = BiStrotDB.hideIcon
+      if BiStrotDB.hideIcon then DBI:Hide("BiStrot") else DBI:Show("BiStrot") end
+    end
     if BiStrotMinimapButton then BiStrotMinimapButton:SetShown(not BiStrotDB.hideIcon) elseif not BiStrotDB.hideIcon then minimapButton() end
     msg(BiStrotDB.hideIcon and "icona della minimappa nascosta (/bis icona per rimetterla)." or "icona della minimappa visibile.")
     return
@@ -1303,7 +1332,9 @@ pcall(ev.RegisterEvent, ev, "ITEM_SEARCH_RESULTS_UPDATED")
 
 ev:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
   if event == "PLAYER_LOGIN" then
-    local okIcon, errIcon = pcall(minimapButton)
+    local okLdb, hasLdb = pcall(registerLDB)
+    local okIcon, errIcon = true, nil
+    if not (okLdb and hasLdb) then okIcon, errIcon = pcall(minimapButton) end
     if not okIcon then msg("icona della minimappa non disponibile: " .. tostring(errIcon)) end
     msg("pronto (dati " .. tostring(DATA.version) .. "). Scrivi /bistrot oppure clicca l'icona sulla minimappa.")
     if not BiStrotData then msg("|cffe06060Data.lua non caricato|r: riscarica lo zip dal sito.") end

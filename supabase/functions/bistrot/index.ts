@@ -617,14 +617,16 @@ Deno.serve(async (req) => {
       const now = Date.now();
       if (!addonCache || now - addonCache.at > 5 * 60e3) addonCache = { at: now, ...(await buildAddonData(sql)) };
       const raw = "https://raw.githubusercontent.com/dercas994/bistrot/main/addon/BiStrot/";
-      const [toc, core] = await Promise.all([
+      const [toc, core, bind] = await Promise.all([
         fetch(raw + "BiStrot.toc").then((r) => r.text()),
         fetch(raw + "Core.lua").then((r) => r.text()),
+        fetch(raw + "Bindings.xml").then((r) => r.text()),
       ]);
       const zip = zipSync({
         BiStrot: {
           "BiStrot.toc": strToU8(toc.replace("@VERSION@", String(addonCache.version))),
           "Core.lua": strToU8(core),
+          "Bindings.xml": strToU8(bind),
           "Data.lua": strToU8(addonCache.text),
         },
       });

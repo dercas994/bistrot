@@ -1,4 +1,4 @@
-import { instanceOf, RAID_RE, wingMerges } from "./supabase/functions/bistrot/wings.js?v=48";
+import { instanceOf, RAID_RE, wingMerges } from "./supabase/functions/bistrot/wings.js?v=49";
 // BiStrot - logica del sito.
 // Legge il personaggio (Battle.net, tramite la Edge Function) e la lista BiS
 // (Wowhead, già salvata nel database) e costruisce il piano per completarla.
@@ -890,9 +890,10 @@ async function downloadAddon() {
   try {
     if (!window.JSZip) await loadScript("https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js");
     const base = "addon/BiStrot/";
-    const [toc, core, data] = await Promise.all([
+    const [toc, core, bind, data] = await Promise.all([
       fetch(base + "BiStrot.toc", { cache: "no-cache" }).then((r) => r.text()),
       fetch(base + "Core.lua", { cache: "no-cache" }).then((r) => r.text()),
+      fetch(base + "Bindings.xml", { cache: "no-cache" }).then((r) => r.text()),
       fetch(`${API}?action=addon-data`, { cache: "no-cache" }).then((r) => { if (!r.ok) throw new Error("Dati non disponibili"); return r.text(); }),
     ]);
     const ver = (data.match(/version=(\d+)/) || [])[1] || "0";
@@ -900,6 +901,7 @@ async function downloadAddon() {
     const f = zip.folder("BiStrot");
     f.file("BiStrot.toc", toc.replace("@VERSION@", ver));
     f.file("Core.lua", core);
+    f.file("Bindings.xml", bind);
     f.file("Data.lua", data);
     const blob = await zip.generateAsync({ type: "blob" });
     const a = document.createElement("a");

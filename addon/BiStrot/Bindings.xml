@@ -1,0 +1,5 @@
+<Bindings>
+  <Binding name="BISTROT_TOGGLE" header="BISTROT" category="ADDONS">
+    BiStrot_Toggle()
+  </Binding>
+</Bindings>
