@@ -1093,10 +1093,12 @@ end
 
 local function minimapButton()
   if not Minimap or BiStrotDB.hideIcon then return end
-  local b = CreateFrame("Button", "BiStrotMinimapButton", Minimap)
+  -- figlia di UIParent (non della minimappa): le interfacce che rifanno la minimappa non la nascondono
+  local b = CreateFrame("Button", "BiStrotMinimapButton", UIParent)
   b:SetSize(32, 32)
   b:SetFrameStrata("MEDIUM")
-  b:SetFrameLevel(8)
+  b:SetFrameLevel((Minimap:GetFrameLevel() or 1) + 10)
+  b:SetClampedToScreen(true)
   b:RegisterForClicks("AnyUp")
   b:RegisterForDrag("LeftButton")
   local icon = b:CreateTexture(nil, "BACKGROUND")
@@ -1108,12 +1110,29 @@ local function minimapButton()
   border:SetSize(54, 54)
   border:SetPoint("TOPLEFT")
   b:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+  -- minimappa quadrata (EllesmereUI, ElvUI...) o rotonda: l'icona segue il bordo
+  local function isSquare()
+    if GetMinimapShape and GetMinimapShape() == "SQUARE" then return true end
+    return math.abs((Minimap:GetWidth() or 0) - (Minimap:GetHeight() or 0)) > 2
+  end
   local function place()
     local a = math.rad(BiStrotDB.iconAngle or 200)
-    local r = (Minimap:GetWidth() / 2) + 6
+    local w, h = (Minimap:GetWidth() or 140) / 2, (Minimap:GetHeight() or 140) / 2
+    local x, y = math.cos(a), math.sin(a)
+    if isSquare() then
+      -- proietta la direzione sul bordo del rettangolo, un po' all'esterno
+      local k = math.min(w / math.max(math.abs(x), 0.001), h / math.max(math.abs(y), 0.001))
+      x, y = x * k + (x > 0 and 6 or -6) * math.abs(x), y * k + (y > 0 and 6 or -6) * math.abs(y)
+    else
+      x, y = x * (w + 6), y * (h + 6)
+    end
     b:ClearAllPoints()
-    b:SetPoint("CENTER", Minimap, "CENTER", math.cos(a) * r, math.sin(a) * r)
+    b:SetPoint("CENTER", Minimap, "CENTER", x, y)
   end
+  b:SetShown(Minimap:IsShown())
+  Minimap:HookScript("OnShow", function() if not BiStrotDB.hideIcon then b:Show() end end)
+  Minimap:HookScript("OnHide", function() b:Hide() end)
+  Minimap:HookScript("OnSizeChanged", function() place() end)
   place()
   b:SetScript("OnClick", function() toggle() end)
   b:SetScript("OnEnter", function(self) BiStrot_OnEnter(nil, self) end)
