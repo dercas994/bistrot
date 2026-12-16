@@ -1,4 +1,4 @@
-import { instanceOf, RAID_RE, wingMerges } from "./supabase/functions/bistrot/wings.js?v=50";
+import { instanceOf, RAID_RE, wingMerges } from "./supabase/functions/bistrot/wings.js?v=51";
 // BiStrot - logica del sito.
 // Legge il personaggio (Battle.net, tramite la Edge Function) e la lista BiS
 // (Wowhead, già salvata nel database) e costruisce il piano per completarla.
@@ -158,6 +158,21 @@ function bisIsTwoHand(set) {
   return !!main && ent("item", main.entity.id).inv === 17;
 }
 
+// Liste "basse" (pre-raid, budget...) rispetto a quelle superiori (Phase 1, Raid BiS...)
+const LOW_SET = /pre.?(raid|bis)|budget|low|effort|realistic|approachable|cheap/i;
+function betterSetOf(itemId, key, curSet) {
+  if (!LOW_SET.test(curSet?.name || "")) return null;
+  for (const s of state.bis?.sets || []) {
+    if (s === curSet || LOW_SET.test(s.name)) continue;
+    for (const r of s.rows) {
+      if (slotKey(r.slot) !== key) continue;
+      const ids = r.alts?.length ? r.alts : (r.entity?.t === "item" ? [r.entity.id] : []);
+      if (ids.includes(itemId)) return s.name;
+    }
+  }
+  return null;
+}
+
 function analyse(set, char) {
   const eq = equippedBySlot(char);
   const used = new Set();
@@ -173,7 +188,13 @@ function analyse(set, char) {
     const current = match ? [match] : worn.filter((w) => !used.has(`${key}:${w.id}`));
     const currentRank = !match && current[0] ? rankOf(current[0].id) : null;
     if (status === "missing" && currentRank && !/^bis/i.test(currentRank)) status = "close";
-    return { row, key, status, current, currentRank };
+    // Hai di meglio: il pezzo che indossi è nella stessa posizione di una lista superiore (Phase 1, Raid BiS...)
+    let better = null;
+    if ((status === "missing" || status === "close") && current[0]) {
+      better = betterSetOf(current[0].id, key, set);
+      if (better) status = "ok";
+    }
+    return { row, key, status, current, currentRank, better };
   });
   // Arma a due mani: occupa anche la mano secondaria, che segue lo stato della principale.
   const mh = (eq.MAIN_HAND || [])[0];
@@ -291,6 +312,7 @@ function nowText(r) {
     return `<span class="muted">Occupata dall'arma a due mani</span> ${cur}${r.currentRank ? ` <span class="chip amber">già ${esc(r.currentRank)}</span>` : ""}`;
   }
   if (!r.current.length) return `<span class="muted">Slot vuoto</span>`;
+  if (r.better) return `<span class="chip green">hai di meglio</span> ${cur} <span class="muted">(${esc(r.better)})</span>`;
   const rank = r.currentRank ? ` <span class="chip amber">già ${esc(r.currentRank)}</span>` : "";
   return `<span class="muted">Al posto di</span> ${cur}${rank}`;
 }
@@ -408,7 +430,7 @@ function renderOverview(set, rows) {
   const TIP = { ok: "hai il BiS", close: "hai un'alternativa buona", missing: "da prendere", unknown: "da verificare" };
   const tiles = sorted.map((r) => {
     const bis = ent("item", r.row.entity.id).name || "";
-    return `<button type="button" class="tile ${r.status}" data-piece="${r.idx}" title="${esc(slotName(r))}: ${esc(bis)} (${TIP[r.status]})">
+    return `<button type="button" class="tile ${r.status}" data-piece="${r.idx}" title="${esc(slotName(r))}: ${esc(bis)} (${r.better ? `hai di meglio: ${esc(r.better)}` : TIP[r.status]})">
       ${icon(r.row.entity.id) || '<span class="icon ph"></span>'}
       <span class="tile-slot">${esc(slotName(r))}</span>
       <span class="tile-st">${ST[r.status]}</span>

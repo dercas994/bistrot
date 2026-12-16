@@ -154,6 +154,14 @@ local function hasTwoHand()
   return equipLoc == "INVTYPE_2HWEAPON"
 end
 
+local function isLowSet(name)
+  local n = (name or ""):lower()
+  for _, w in ipairs({ "pre", "budget", "low", "effort", "realistic", "approachable", "cheap" }) do
+    if n:find(w, 1, true) then return true end
+  end
+  return false
+end
+
 -- stato di ogni riga: ok (BiS), close (alternativa delle classifiche), missing
 local function analyse(spec, set)
   local worn = wornBySlot()
@@ -176,7 +184,24 @@ local function analyse(spec, set)
       end
     end
     if row.slot == "OFF_HAND" and twoHand and status ~= "ok" then status = "skip" end
-    out[#out + 1] = { row = row, status = status, current = current }
+    -- hai di meglio: il pezzo che indossi è nella stessa posizione di una lista superiore (Phase 1, Raid BiS...)
+    local better
+    if (status == "missing" or status == "close") and current and isLowSet(set.name) then
+      for _, s2 in ipairs(spec.sets) do
+        if s2 ~= set and not isLowSet(s2.name) then
+          for _, r2 in ipairs(s2.rows) do
+            if r2.slot == row.slot then
+              local hit = r2.id == current
+              for _, a in ipairs(r2.alts or {}) do if a == current then hit = true end end
+              if hit then better = s2.name; break end
+            end
+          end
+        end
+        if better then break end
+      end
+      if better then status = "ok" end
+    end
+    out[#out + 1] = { row = row, status = status, current = current, better = better }
   end
   return out
 end
@@ -699,6 +724,9 @@ local function fillGear(spec, set)
     local slot = SLOT_IT[r.row.slot] or r.row.slot
     if r.status == "skip" then
       rows[#rows + 1] = { h = 34, title = slot .. ": non serve, usi un'arma a due mani", titleColor = COL.muted }
+    elseif r.status == "ok" and r.better then
+      rows[#rows + 1] = { item = r.current, icon = r.current, title = nameOf(r.current), sub = slot .. "  ·  hai di meglio (" .. r.better .. ")",
+        right = "di meglio", rightColor = COL.ok, mark = COL.ok }
     elseif r.status == "ok" then
       rows[#rows + 1] = { item = r.row.id, icon = r.row.id, title = nameOf(r.row.id), sub = slot, right = "BiS", rightColor = COL.ok, mark = COL.ok }
     else

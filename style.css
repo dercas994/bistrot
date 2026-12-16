@@ -495,3 +495,4 @@ tr.e-skip td, tr.e-na td { opacity: .55; }
 #addonDlg code { background: #00000055; padding: 1px 5px; border-radius: 4px; font-size: .85em; }
 
 .addon-auto { font-size: 1rem; margin: 18px 0 4px; color: var(--gold); }
+.chip.green { color: var(--green); border-color: #2f5a32; background: #1d2a1e; }
