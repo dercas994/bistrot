@@ -606,7 +606,7 @@ end
 local function fillPath(spec, set)
   local steps = buildPath(spec, set)
   frame.sideTitle:SetText("Percorso")
-  frame.sideSub:SetText(#steps == 0 and "niente da fare" or (#steps .. (#steps == 1 and " tappa" or " tappe") .. ", in ordine"))
+  frame.sideSub:SetText((set and set.name or "") .. "  ·  " .. (#steps == 0 and "niente da fare" or (#steps .. (#steps == 1 and " tappa" or " tappe"))))
   frame.sideIcon:SetTexture("Interface\\Icons\\INV_Misc_Map_01")
   local side = {}
   if sel.path > #steps then sel.path = 1 end
@@ -790,6 +790,9 @@ local function doRefresh()
   local set = currentSet(spec)
   frame.who:SetText((UnitName("player") or "") .. "  ·  " .. (CLASS_IT[spec.class] or spec.class) .. " " .. title(spec.spec) .. (spec.variant and (" (" .. spec.variant .. ")") or ""))
   frame.specBtn.label:SetText("Spec: " .. title(spec.spec) .. (spec.variant and (" " .. spec.variant) or ""))
+  local setName = set and set.name or "-"
+  if #setName > 28 then setName = setName:sub(1, 26) .. ".." end
+  frame.setBtn.label:SetText("Lista: " .. setName)
   if curTab == "path" then fillPath(spec, set)
   elseif curTab == "gear" then fillGear(spec, set)
   elseif curTab == "cons" then fillCons(spec)
@@ -845,8 +848,61 @@ local function buildFrame()
   local name = text(head, 30, COL.cream); name:SetPoint("TOPLEFT", ring, "TOPRIGHT", 16, 0); name:SetText("BiStrot")
   local tag = text(head, 12, COL.gold); tag:SetPoint("TOPLEFT", name, "BOTTOMLEFT", 2, -4); tag:SetText("IL MENÙ BIS DEL TUO PERSONAGGIO")
   local close = gbutton(head, "X", 30, 30, function() frame:Hide() end); close:SetPoint("TOPRIGHT", -14, -14)
-  frame.specBtn = gbutton(head, "Spec", 190, 30, function(_, b) cycleSpec(b == "RightButton" and -1 or 1) end)
+  frame.specBtn = gbutton(head, "Spec", 170, 30, function(_, b) cycleSpec(b == "RightButton" and -1 or 1) end)
   frame.specBtn:SetPoint("RIGHT", close, "LEFT", -8, 0)
+
+  -- menu a tendina delle liste BiS (vale per Percorso, Equipaggiamento e Craft)
+  frame.setBtn = gbutton(head, "Lista", 260, 30, function() frame.toggleSetMenu() end)
+  frame.setBtn:SetPoint("RIGHT", frame.specBtn, "LEFT", -8, 0)
+  local arrow = text(frame.setBtn, 12, COL.gold); arrow:SetPoint("RIGHT", -10, 0); arrow:SetText("v")
+  local menu = CreateFrame("Frame", nil, frame)
+  menu:SetFrameStrata("DIALOG")
+  menu:SetPoint("TOPRIGHT", frame.setBtn, "BOTTOMRIGHT", 0, -2)
+  menu:SetWidth(300)
+  local mbg = tex(menu, "BACKGROUND", { 0.08, 0.06, 0.045, 0.98 }); mbg:SetAllPoints()
+  border(menu, COL.gold)
+  menu:EnableMouse(true)
+  menu.items = {}
+  menu:Hide()
+  frame.setMenu = menu
+  frame.toggleSetMenu = function()
+    if menu:IsShown() then menu:Hide(); return end
+    local spec = currentSpec()
+    if not spec then return end
+    local _, cur = currentSet(spec)
+    for _, it in ipairs(menu.items) do it:Hide() end
+    for i, set in ipairs(spec.sets) do
+      local it = menu.items[i]
+      if not it then
+        it = CreateFrame("Button", nil, menu)
+        it:SetHeight(30)
+        it.bg = tex(it, "BACKGROUND", { 0, 0, 0, 0 }); it.bg:SetAllPoints()
+        it.hl = tex(it, "HIGHLIGHT", { 1, 0.85, 0.5, 0.1 }); it.hl:SetAllPoints()
+        it.label = text(it, 13, COL.cream); it.label:SetPoint("LEFT", 12, 0)
+        it.count = text(it, 11, COL.muted); it.count:SetPoint("RIGHT", -12, 0); it.count:SetJustifyH("RIGHT")
+        menu.items[i] = it
+      end
+      it:ClearAllPoints()
+      it:SetPoint("TOPLEFT", 1, -1 - (i - 1) * 30); it:SetPoint("TOPRIGHT", -1, -1 - (i - 1) * 30)
+      local ok, tot = 0, 0
+      for _, r in ipairs(analyse(spec, set)) do if r.status ~= "skip" then tot = tot + 1; if r.status == "ok" then ok = ok + 1 end end end
+      it.label:SetText(set.name)
+      it.count:SetText(ok .. "/" .. tot)
+      local on = i == cur
+      it.bg:SetVertexColor(COL.selBg[1], COL.selBg[2], COL.selBg[3], on and 1 or 0)
+      it.label:SetTextColor(on and COL.gold[1] or COL.cream[1], on and COL.gold[2] or COL.cream[2], on and COL.gold[3] or COL.cream[3])
+      it:SetScript("OnClick", function()
+        local db = charDB(); db.set, db.setPath = set.name, spec.path
+        sel.path, sel.craft = 1, 1
+        menu:Hide()
+        refresh()
+      end)
+      it:Show()
+    end
+    menu:SetHeight(#spec.sets * 30 + 2)
+    menu:Show()
+  end
+  frame:HookScript("OnHide", function() menu:Hide() end)
   frame.who = text(head, 13, COL.cream); frame.who:SetPoint("BOTTOMRIGHT", -16, 12); frame.who:SetJustifyH("RIGHT")
 
   -- schede in alto
