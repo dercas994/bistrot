@@ -38,3 +38,11 @@ $("#go").addEventListener("click", async () => {
   show(await send({ type: "update" }));
   poll();
 });
+
+
+(async () => {
+  const a = await send({ type: "getAuto" });
+  $("#auto").checked = a.auto;
+  if (a.lastRun?.at) $("#last").textContent = `Ultimo aggiornamento: ${new Date(a.lastRun.at).toLocaleString("it-IT")}${a.lastRun.error ? " (interrotto)" : ""}`;
+})();
+$("#auto").addEventListener("change", (e) => send({ type: "setAuto", auto: e.target.checked }));

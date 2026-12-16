@@ -262,6 +262,8 @@ async function handle(msg) {
     case "update": return await startUpdate();
     case "status": return job;
     case "setCode": await chrome.storage.local.set({ code: String(msg.code || "").trim() }); return { ok: true };
+    case "getAuto": { const { auto = true, lastRun } = await chrome.storage.local.get(["auto", "lastRun"]); return { auto, lastRun }; }
+    case "setAuto": await chrome.storage.local.set({ auto: !!msg.auto }); await ensureAlarm(); return { ok: true };
     default: return { error: "Messaggio sconosciuto" };
   }
 }
@@ -271,4 +273,26 @@ chrome.runtime.onMessageExternal.addListener((msg, _s, reply) => {
   if (msg?.type === "setCode") { reply({ error: "Il codice si imposta solo dall'estensione" }); return false; }
   handle(msg).then(reply);
   return true;
+});
+
+
+// ---------------- aggiornamento automatico ----------------
+// Una volta al giorno (se attivo nel popup) rifà "Aggiorna i BiS" in una scheda in background.
+// Si ferma da solo se Wowhead chiede la verifica anti-bot, come il pulsante.
+const DAY = 24 * 60;
+async function ensureAlarm() {
+  const { auto = true } = await chrome.storage.local.get("auto");
+  await chrome.alarms.clear("bistrot-daily");
+  if (auto) chrome.alarms.create("bistrot-daily", { delayInMinutes: 10, periodInMinutes: DAY });
+}
+chrome.runtime.onInstalled.addListener(ensureAlarm);
+chrome.runtime.onStartup.addListener(ensureAlarm);
+chrome.alarms.onAlarm.addListener(async (a) => {
+  if (a.name !== "bistrot-daily") return;
+  const { auto = true, lastRun } = await chrome.storage.local.get(["auto", "lastRun"]);
+  if (!auto || job.running) return;
+  // non più di una volta ogni 20 ore
+  if (lastRun?.at && Date.now() - new Date(lastRun.at).getTime() < 20 * 3600e3) return;
+  if (!(await getCode())) return;
+  startUpdate();
 });

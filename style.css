@@ -493,3 +493,5 @@ tr.e-skip td, tr.e-na td { opacity: .55; }
 .addon-feats, .addon-steps { padding-left: 20px; font-size: .9rem; }
 .addon-feats li, .addon-steps li { margin: 5px 0; }
 #addonDlg code { background: #00000055; padding: 1px 5px; border-radius: 4px; font-size: .85em; }
+
+.addon-auto { font-size: 1rem; margin: 18px 0 4px; color: var(--gold); }

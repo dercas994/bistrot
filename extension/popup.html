@@ -14,6 +14,8 @@
     #msg { margin-top: 8px; color: #b9a68a; min-height: 1em; }
     .err { color: #f19b8f !important; }
     a { color: #e0b252; }
+    label.auto { display: flex; gap: 8px; align-items: center; color: #f3e6cf; margin-top: 12px; }
+    label.auto input { width: auto; accent-color: #e0b252; }
   </style>
 </head>
 <body>
@@ -23,6 +25,8 @@
     <input id="code" type="password" placeholder="incolla qui il codice">
     <button id="save" class="secondary">Salva codice</button>
   </div>
+  <label class="auto"><input type="checkbox" id="auto"> Aggiorna da solo ogni giorno</label>
+  <p id="last" style="color:#b9a68a;margin:2px 0 0;font-size:12px"></p>
   <button id="go">Aggiorna i BiS adesso</button>
   <div class="bar"><i id="fill"></i></div>
   <p id="msg"></p>

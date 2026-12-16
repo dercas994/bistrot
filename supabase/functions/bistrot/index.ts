@@ -20,6 +20,7 @@
 import postgres from "npm:postgres@3.4.5";
 import { instanceOf, RAID_RE, wingMerges } from "./wings.js";
 import { buildAddonData } from "./addon.ts";
+import { zipSync, strToU8 } from "npm:fflate@0.8.2";
 import { diffGuides, dropItemsOf, isChallenge, parseConsumables, parseGuide, parseItemPage, parseQuest, parseSpellPage, parseStatPriority, parseTalentGuide, questIdsOf, tokenItemsOf, unknownItemsOf } from "./parser.js";
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { max: 2, prepare: false });
@@ -611,6 +612,25 @@ Deno.serve(async (req) => {
     if (action === "guides") return json(await listGuides(), 200, 300);
 
     // Dati per l'addon in gioco (Data.lua) e la sola versione (per il sito)
+    // Zip completo dell'addon (per l'aggiornamento automatico su Windows): codice dal repo + dati freschi
+    if (action === "addon-zip") {
+      const now = Date.now();
+      if (!addonCache || now - addonCache.at > 5 * 60e3) addonCache = { at: now, ...(await buildAddonData(sql)) };
+      const raw = "https://raw.githubusercontent.com/dercas994/bistrot/main/addon/BiStrot/";
+      const [toc, core] = await Promise.all([
+        fetch(raw + "BiStrot.toc").then((r) => r.text()),
+        fetch(raw + "Core.lua").then((r) => r.text()),
+      ]);
+      const zip = zipSync({
+        BiStrot: {
+          "BiStrot.toc": strToU8(toc.replace("@VERSION@", String(addonCache.version))),
+          "Core.lua": strToU8(core),
+          "Data.lua": strToU8(addonCache.text),
+        },
+      });
+      return new Response(zip, { headers: { ...CORS, "Content-Type": "application/zip", "Content-Disposition": `attachment; filename="BiStrot-${addonCache.version}.zip"`, "Cache-Control": "no-store" } });
+    }
+
     if (action === "addon-data" || action === "addon-version") {
       const now = Date.now();
       if (!addonCache || now - addonCache.at > 5 * 60e3) addonCache = { at: now, ...(await buildAddonData(sql)) };
