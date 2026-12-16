@@ -398,6 +398,15 @@ Deno.serve(async (req) => {
       return json(await getBis(path), 200, 300);
     }
 
+    // Roster grezzo di una gilda (solo lettura).
+    if (action === "raw-guild") {
+      const region = (u.searchParams.get("region") || "eu").toLowerCase();
+      const g = (u.searchParams.get("guild") || "").toLowerCase();
+      if (!["eu", "us", "kr", "tw"].includes(region)) throw new HttpError(400, "Regione non valida");
+      if (!/^[\p{L}0-9'-]{2,60}$/u.test(g)) throw new HttpError(400, "Gilda non valida");
+      return json(await bnet(region, `/data/wow/guild/${encodeURIComponent(g)}/roster`));
+    }
+
     // Dati grezzi Battle.net (solo lettura, profili pubblici): utile per capire i formati.
     if (action === "raw") {
       const region = (u.searchParams.get("region") || "eu").toLowerCase();
