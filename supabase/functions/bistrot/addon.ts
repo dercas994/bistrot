@@ -142,6 +142,21 @@ function familiesOf(all: any[]) {
   return fam;
 }
 
+// Ruolo della specializzazione: dalle alternative "uno a scelta" si tolgono le statistiche inutili
+const CASTER = /^(mage|warlock|priest)\/|^druid\/(balance|restoration)|^shaman\/(elemental|restoration)|^paladin\/holy/;
+const PHYSICAL = /^(rogue|warrior|hunter)\/|^druid\/feral/;
+const PHYS_ONLY = /mongoose|giants|agility|strength|juju|r\.o\.i\.d\.s|firewater|scorpok|brute force|sharpening|weightstone|frenzy|rage potion|desert dumpling|bruscitti|sunscale|swiftstrike/i;
+const SPELL_ONLY = /sages|\bowl\b|whale|arcane elixir|mageblood|cerebral|wizard oil|mana oil|spellblasting|nature power|shadow power|fire power|frost power|holy power|cleric|sagefish|lobster stew|nightfin/i;
+function filterForRole(list: any[], path: string, nameOf: (id: number) => string) {
+  const bad = CASTER.test(path) ? PHYS_ONLY : PHYSICAL.test(path) ? SPELL_ONLY : null;
+  if (!bad) return list;
+  return list.map((e) => {
+    if (e.ids.length < 2) return e;
+    const ids = e.ids.filter((id: number) => !bad.test(nameOf(id)));
+    return ids.length ? { ...e, ids, name: nameOf(ids[0]) || e.name } : e;
+  });
+}
+
 // Unisce le voci che sono alternative tra loro (stessa famiglia) e tutti i cibi in una voce sola.
 function mergeAlternatives(list: any[], fam: number[][]) {
   const out: any[] = [];
@@ -301,12 +316,16 @@ export async function buildAddonData(sql: any) {
     const c = cons.get(g.path);
     if (c) newest = Math.max(newest, new Date(c.updated_at).getTime());
     let consumables = c ? mergeAlternatives(consumablesOf(c.data), families) : [];
+    const consNames = (id: number) => names[id] || c?.data?.entities?.item?.[id]?.name || cons.get(CONS_FALLBACK[g.path] || "")?.data?.entities?.item?.[id]?.name || "";
     // guide Wowhead con soli incantamenti: lista della specializzazione più simile
     let consFrom: string | undefined;
     if (!consumables.length && CONS_FALLBACK[g.path]) {
       const f = cons.get(CONS_FALLBACK[g.path]);
       if (f) { consumables = mergeAlternatives(consumablesOf(f.data), families); consFrom = CONS_FALLBACK[g.path].replace(/\/bis-gear.*$/, ""); }
     }
+    // nomi di tutte le alternative (servono anche al filtro per ruolo)
+    for (const src of [c?.data, cons.get(CONS_FALLBACK[g.path] || "")?.data]) for (const [k, v] of Object.entries(src?.entities?.item || {})) if ((v as any).name && !names[k]) names[k] = (v as any).name;
+    consumables = filterForRole(consumables, g.path, consNames);
     for (const x of consumables) if (x.name && !names[x.ids[0]]) names[x.ids[0]] = x.name;
     specs.push({ path: g.path, class: g.class, spec: g.spec, variant: g.variant || undefined, sets, rank, consumables, consFrom, npcs });
   }
