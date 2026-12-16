@@ -413,3 +413,17 @@ tr.e-skip td, tr.e-na td { opacity: .55; }
 .now-stats { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 0; }
 .chip.gain { color: var(--green); border-color: #2f5a32; background: #1d3320; }
 .gain-txt { color: var(--green); }
+
+/* statistiche: obiettivi */
+.prio-title { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.prio-title b { font-size: 1.02rem; }
+.goal { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: .95rem; margin-top: 2px; }
+.goal b { font-size: 1.1rem; }
+.g-now b { color: var(--cream); }
+.g-target b { color: var(--gold); }
+.g-arrow { color: var(--muted); }
+.g-left { margin-left: auto; color: var(--amber); font-size: .88rem; }
+.goal.reached .g-left { color: var(--green); }
+.g-note { font-size: .78rem; color: var(--muted); }
+.g-note b { color: var(--cream); font-weight: 600; }
+@media (max-width: 640px) { .g-left { margin-left: 0; width: 100%; } }

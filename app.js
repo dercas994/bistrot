@@ -1186,47 +1186,76 @@ function renderStats() {
   for (const r of set.rows) for (const [k, v] of Object.entries(ent("item", r.row?.entity?.id ?? r.entity.id).stats || {})) bis[k] = (bis[k] || 0) + v;
   const sum = (obj, keys) => keys.reduce((a, k) => a + (obj[k] || 0), 0);
 
+  // totale dal pannello del personaggio (con talenti e bonus), per statistica
+  const panel = (k) => {
+    const pct = (v) => (v === null || v === undefined ? null : `${(+v).toFixed(1)}%`);
+    switch (k) {
+      case "spi": return st.spi; case "int": return st.int; case "sta": return st.sta; case "str": return st.str; case "agi": return st.agi;
+      case "heal": return st.heal !== null && st.heal !== undefined ? `+${st.heal}` : null;
+      case "sp": return st.sp !== null && st.sp !== undefined ? `+${st.sp}` : null;
+      case "crit": return pct(caster ? st.spellCrit : st.meleeCrit);
+      case "haste": return pct(caster ? st.spellHaste : st.meleeHaste);
+      case "hit": return pct(caster ? st.spellHit : st.meleeHit);
+      case "mp5": return st.mp5Combat !== null && st.mp5Combat !== undefined ? `${st.mp5Combat} in combattimento (${st.mp5} fuori)` : null;
+      case "ap": return st.ap; case "armor": return st.armor; case "def": return st.defense; case "exp": return st.expertise;
+      case "dodge": return pct(st.dodge); case "parry": return pct(st.parry); case "block": return pct(st.block);
+      default: return null;
+    }
+  };
+  const fmt = (n) => (+n).toLocaleString("it-IT", { maximumFractionDigits: 2 });
+
   const rows = list.items.map((it, i) => {
     const keys = it.stat ? (it.stats?.length ? it.stats : [it.stat]).flatMap((k) => PRIO_TO_ITEM[k] || [k]) : [];
     const m = sum(mine, keys), b = sum(bis, keys);
-    const pct = b > 0 ? Math.min(100, Math.round((m / b) * 100)) : null;
-    let capHtml = "";
+    let goal = "", pct = null, big = false;
     if (it.cap) {
+      // obiettivo = cap della guida, confrontato con il valore del personaggio
       const cur = capCurrent(it, caster);
       const unit = it.cap.unit === "%" ? "%" : "";
-      if (cur === null || cur === undefined) capHtml = `<div class="cap muted">Cap ${it.cap.value}${unit}: valore attuale non disponibile dall'armory</div>`;
-      else {
+      if (cur === null || cur === undefined) {
+        goal = `<div class="goal"><span class="g-target">Cap <b>${fmt(it.cap.value)}${unit}</b></span><span class="muted">il tuo valore non è disponibile dall'armory</span></div>`;
+      } else if (it.after) {
+        goal = `<div class="goal"><span class="g-target">Oltre il cap di ${fmt(it.cap.value)}${unit}</span><span>hai <b>${fmt(cur)}${unit}</b>${cur >= it.cap.value ? " · vale ora" : " · conta dopo aver raggiunto il cap"}</span></div>`;
+      } else {
         const ok = cur >= it.cap.value;
-        const p = Math.min(100, Math.round((cur / it.cap.value) * 100));
-        capHtml = `<div class="cap ${ok ? "ok" : "low"}"><span>${it.after ? "Dopo il cap" : "Cap"} ${it.cap.value}${unit}: hai <b>${+cur.toFixed(2)}${unit}</b> ${ok ? "✓" : `· mancano ${+(it.cap.value - cur).toFixed(2)}${unit}`}</span>
-          <div class="rbar${ok ? " done" : ""}"><i style="width:${p}%"></i></div></div>`;
+        pct = Math.min(100, Math.round((cur / it.cap.value) * 100));
+        goal = `<div class="goal ${ok ? "reached" : ""}">
+          <span class="g-now">Hai <b>${fmt(cur)}${unit}</b></span><span class="g-arrow">→</span>
+          <span class="g-target">Cap <b>${fmt(it.cap.value)}${unit}</b></span>
+          <span class="g-left">${ok ? "✓ raggiunto" : `mancano <b>${fmt(it.cap.value - cur)}${unit}</b>`}</span></div>
+          <div class="rbar${ok ? " done" : ""}"><i style="width:${pct}%"></i></div>`;
+        pct = null; // i cap non entrano nell'avviso "dove sei indietro"
       }
+    } else if (keys.length && b > 0) {
+      // obiettivo = quanto ne avresti con il set BiS (somma dei pezzi)
+      pct = Math.min(100, Math.round((m / b) * 100));
+      big = b >= 20;
+      const ok = m >= b;
+      goal = `<div class="goal ${ok ? "reached" : ""}">
+        <span class="g-now">Hai <b>${fmt(m)}</b></span><span class="g-arrow">→</span>
+        <span class="g-target">Obiettivo <b>${fmt(b)}</b></span>
+        <span class="g-left">${ok ? "✓ già oltre" : `mancano <b>${fmt(b - m)}</b>`}</span></div>
+        <div class="rbar${pct >= 90 ? " done" : ""}"><i style="width:${pct}%"></i></div>
+        <div class="g-note">dai pezzi indossati · obiettivo = pezzi del set BiS</div>`;
     }
-    const cmp = keys.length && (m || b) ? `<div class="cmp"><span>Dai pezzi: <b>${Math.round(m)}</b> · col set BiS: <b>${Math.round(b)}</b></span>
-      ${pct !== null ? `<div class="rbar${pct >= 90 ? " done" : ""}"><i style="width:${pct}%"></i></div>` : ""}</div>` : "";
-    return { i, it, pct, big: b >= 20, html: `<li class="prio">
+    const tot = it.stat ? panel(it.stat) : null;
+    const totHtml = tot !== null && tot !== undefined && tot !== "" ? `<div class="g-note">Nel personaggio (con talenti e bonus): <b>${esc(String(typeof tot === "number" ? fmt(tot) : tot))}</b></div>` : "";
+    return { i, it, pct, big, html: `<li class="prio">
       <span class="num">${i + 1}</span>
-      <div class="prio-main"><b>${esc(it.text)}</b>${it.stat ? ` <span class="muted small">${esc(STAT_IT[it.stat] || "")}</span>` : ""}${capHtml}${cmp}</div></li>` };
+      <div class="prio-main"><div class="prio-title"><b>${esc(it.text)}</b>${it.stat && STAT_IT[it.stat] && STAT_IT[it.stat].toLowerCase() !== it.text.toLowerCase() ? `<span class="muted small">${esc(STAT_IT[it.stat])}</span>` : ""}</div>
+      ${goal}${totHtml}</div></li>` };
   });
-  // dove sei più indietro: tra le prime 5 voci con confronto
   const weak = rows.slice(0, 6).filter((r) => r.pct !== null && r.pct < 75 && r.big).sort((a, b) => a.pct - b.pct).slice(0, 2);
   const weakHtml = weak.length
-    ? `<p class="weak">⚠️ Dove sei più indietro: ${weak.map((r) => `<b>${esc(r.it.text)}</b> (${r.pct}% del set BiS)`).join(", ")}.</p>` : "";
+    ? `<p class="weak">⚠️ Dove sei più indietro: ${weak.map((r) => `<b>${esc(r.it.text)}</b> (${r.pct}% dell'obiettivo)`).join(", ")}.</p>` : "";
   const chips = sp.lists.length > 1 ? `<div class="builds">${sp.lists.map((l, i) => `<button type="button" class="build${l === list ? " on" : ""}" data-prio="${i}"><b>${esc(l.name)}</b><span>${l.items.length} voci</span></button>`).join("")}</div>` : "";
-  const now = [
-    st.health && `Salute ${st.health}`, st.power && `${st.powerType === "Mana" ? "Mana" : "Risorsa"} ${st.power}`,
-    caster ? st.heal && `Cure +${st.heal}` : st.ap && `Potere d'attacco ${st.ap}`,
-    caster ? st.sp && `Potere magico +${st.sp}` : null,
-    caster ? st.spellCrit !== undefined && st.spellCrit !== null && `Critico magico ${(+st.spellCrit).toFixed(1)}%` : st.meleeCrit && `Critico ${(+st.meleeCrit).toFixed(1)}%`,
-    st.mp5 && caster && `MP5 ${st.mp5Combat ?? "?"} in combattimento`, st.armor && `Armatura ${st.armor}`, st.defense && `Difesa ${st.defense}`,
-  ].filter(Boolean).map((x) => `<span class="chip">${x}</span>`).join(" ");
+  const hasCaps = list.items.some((x) => x.cap);
   el.innerHTML = `<section class="card"><h2>Statistiche</h2>
-      <p class="muted small">Ordine di importanza secondo Wowhead, con i cap, confrontato con il tuo personaggio.</p>
+      <p class="muted small">In ordine di importanza secondo Wowhead. Per ogni statistica: quanto ne hai e l'obiettivo da raggiungere
+      ${hasCaps ? "(il <b>cap</b> indicato dalla guida, oppure quanto ne avresti con il set BiS)" : "(quanto ne avresti con il set BiS: questa specializzazione non ha cap nella guida)"}.</p>
       ${chips}${weakHtml}
-      ${now ? `<p class="now-stats">${now}</p>` : ""}
-      <p class="meta">Fonte: <a href="${esc(sp.url)}" target="_blank" rel="noopener">${esc(unesc(sp.title) || "guida Wowhead")}</a></p></section>
+      <p class="meta">Fonte: <a href="${esc(sp.url)}" target="_blank" rel="noopener">${esc(unesc(sp.title) || "guida Wowhead")}</a> · set BiS: ${esc(set.name)}</p></section>
     <section class="card"><ol class="prio-list">${rows.map((r) => r.html).join("")}</ol>
-      <p class="meta">"Dai pezzi" somma le statistiche dei pezzi che indossi; "col set BiS" quelle della lista scelta (${esc(set.name)}). Le statistiche totali dipendono anche da talenti e buff.
-      Il "+X%" sui pezzi nell'Equipaggiamento è una stima basata su quest'ordine.</p></section>`;
+      <p class="meta">Il "+X%" sui pezzi nella scheda Equipaggiamento è una stima basata su quest'ordine.</p></section>`;
   el.querySelectorAll("[data-prio]").forEach((b) => b.addEventListener("click", () => { state.prioSel = +b.dataset.prio; render(); }));
 }
