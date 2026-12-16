@@ -547,6 +547,25 @@ async function getGuildPlan(region: string, slug: string) {
 
 let addonCache: { at: number; version: number; text: string } | null = null;
 
+// Versione dell'addon = la più recente tra dati e codice (ultimo commit nella cartella addon/ del repo),
+// così anche una correzione del codice fa scattare l'aggiornamento automatico.
+async function addonBuild(sql: any) {
+  const now = Date.now();
+  if (addonCache && now - addonCache.at < 5 * 60e3) return addonCache;
+  const data = await buildAddonData(sql);
+  let codeVer = 0;
+  try {
+    const c = await fetch("https://api.github.com/repos/dercas994/bistrot/commits?path=addon&per_page=1", { headers: { "User-Agent": "bistrot" } }).then((r) => r.json());
+    const d = new Date(c?.[0]?.commit?.committer?.date || 0);
+    const p = (n: number) => String(n).padStart(2, "0");
+    if (d.getTime() > 0) codeVer = +`${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}${p(d.getUTCHours())}${p(d.getUTCMinutes())}`;
+  } catch { /* GitHub non raggiungibile: solo la versione dei dati */ }
+  const version = Math.max(data.version, codeVer);
+  const text = data.text.replace(/version=\d+/, `version=${version}`);
+  addonCache = { at: now, version, text };
+  return addonCache;
+}
+
 // ---------- handler ----------
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
@@ -615,8 +634,7 @@ Deno.serve(async (req) => {
     // Dati per l'addon in gioco (Data.lua) e la sola versione (per il sito)
     // Zip completo dell'addon (per l'aggiornamento automatico su Windows): codice dal repo + dati freschi
     if (action === "addon-zip") {
-      const now = Date.now();
-      if (!addonCache || now - addonCache.at > 5 * 60e3) addonCache = { at: now, ...(await buildAddonData(sql)) };
+      await addonBuild(sql);
       const raw = "https://raw.githubusercontent.com/dercas994/bistrot/main/addon/BiStrot/";
       const [toc, core, bind] = await Promise.all([
         fetch(raw + "BiStrot.toc").then((r) => r.text()),
@@ -635,8 +653,7 @@ Deno.serve(async (req) => {
     }
 
     if (action === "addon-data" || action === "addon-version") {
-      const now = Date.now();
-      if (!addonCache || now - addonCache.at > 5 * 60e3) addonCache = { at: now, ...(await buildAddonData(sql)) };
+      await addonBuild(sql);
       if (action === "addon-version") return json({ version: addonCache.version });
       return new Response(addonCache.text, { headers: { ...CORS, "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
     }
