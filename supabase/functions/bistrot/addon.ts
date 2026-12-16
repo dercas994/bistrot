@@ -1,3 +1,5 @@
+import { instanceOf } from "./wings.js";
+
 // Dati per l'addon in gioco: un file Lua (Data.lua) con, per ogni guida,
 // le liste BiS, le classifiche per slot, i consumabili e i materiali dei pezzi da craftare.
 
@@ -82,6 +84,76 @@ export async function buildAddonData(sql: any) {
   const spells = new Map<number, any>();
   for (const r of await sql`select id, data from bistrot.spells`) spells.set(r.id, r.data);
 
+  // nomi di zone, PNG e fazioni da tutte le guide (le pagine degli oggetti danno solo gli ID)
+  const zoneAll: Record<string, string> = {}, npcAll: Record<string, string> = {}, facAll: Record<string, string> = {};
+  for (const g of guides) {
+    for (const [k, v] of Object.entries(g.data.entities?.zone || {})) if ((v as any).name) zoneAll[k] = (v as any).name;
+    for (const [k, v] of Object.entries(g.data.entities?.npc || {})) if ((v as any).name) npcAll[k] = (v as any).name;
+    for (const [k, v] of Object.entries(g.data.entities?.faction || {})) if ((v as any).name) facAll[k] = (v as any).name;
+  }
+  const SKILL: Record<number, string> = { 164: "Blacksmithing", 165: "Leatherworking", 171: "Alchemy", 197: "Tailoring", 202: "Engineering", 333: "Enchanting", 755: "Jewelcrafting", 186: "Mining", 185: "Cooking" };
+  const PROF_RE = /blacksmithing|leatherworking|alchemy|tailoring|engineering|enchanting|jewelcrafting/i;
+
+  // Da dove si prende un pezzo (come il "percorso" del sito):
+  // k = zone (istanza, ala, boss) · quest · craft · vendor · rep · drop · other
+  const srcOf = (row: any, gd: any) => {
+    const names = { zone: (id: number) => gd.entities?.zone?.[id]?.name || zoneAll[id], npc: (id: number) => gd.entities?.npc?.[id]?.name || npcAll[id] };
+    const srcs = row.sources || [];
+    const kinds = srcs.map((x: any) => x.kind);
+    const toks = srcs.flatMap((x: any) => x.tokens || []);
+    const text = toks.filter((t: any) => t.t === "text").map((t: any) => t.v).join(" ");
+    const first = kinds.includes("craft") ? "craft" : (srcs[0]?.kind || "unknown");
+    const npc = toks.find((t: any) => t.t === "npc");
+    const npcName = npc ? names.npc(npc.id) : undefined;
+    const questSrc = (qid: number) => {
+      const qd = quests.get(qid);
+      return { k: "quest", n: qd?.name || gd.entities?.quest?.[qid]?.name || "Quest", s: qd?.start?.name, q: qid };
+    };
+    // cassa / token ricompensa di una quest
+    const box = toks.find((t: any) => t.t === "item");
+    const boxQ = box && first !== "craft" ? items.get(box.id)?.rewardFrom?.[0] : null;
+    if (boxQ) return questSrc(boxQ.id);
+    if (first === "drop" || first === "zonedrop") {
+      const inst = instanceOf(toks, names);
+      if (inst) return { k: "zone", n: inst.name, b: first === "drop" ? npcName : undefined, base: inst.base, wing: inst.wing || undefined };
+      return { k: "drop", n: npcName || "Drop", b: npcName };
+    }
+    if (kinds.includes("quest")) {
+      const q = toks.find((t: any) => t.t === "quest");
+      if (q) return questSrc(q.id);
+      return { k: "quest", n: "Catene di quest" };
+    }
+    if (first === "craft") {
+      const sk = toks.find((t: any) => t.t === "skill");
+      const prof = (sk && (SKILL[sk.id] || gd.entities?.skill?.[sk.id]?.name)) || (text.match(PROF_RE) || [])[0] || "Craft";
+      return { k: "craft", n: prof };
+    }
+    if (first === "reputation") {
+      const f = toks.find((t: any) => t.t === "faction");
+      const tier = (text.match(/exalted|revered|honored|friendly/i) || [])[0];
+      return { k: "rep", n: f ? (gd.entities?.faction?.[f.id]?.name || facAll[f.id] || "Reputazione") : "Reputazione", t: tier };
+    }
+    if (first === "vendor" || first === "token") {
+      if (npcName) return { k: "vendor", n: npcName };
+      if (box) return { k: "vendor", n: gd.entities?.item?.[box.id]?.name || "Acquisto" };
+      return { k: "vendor", n: "Da comprare" };
+    }
+    if (first === "pvp") return { k: "other", n: "PvP" };
+    // fonte sconosciuta nella guida: la si legge dalla pagina dell'oggetto
+    const it = row.entity?.t === "item" ? items.get(row.entity.id) : null;
+    if (it?.rewardFrom?.length) return questSrc(it.rewardFrom[0].id);
+    if (it?.crafted?.length) return { k: "craft", n: SKILL[it.crafted[0].skill] || "Craft" };
+    const boss = (it?.droppedBy || []).find((d: any) => d.boss) || it?.droppedBy?.[0];
+    if (boss) {
+      const zn = boss.zone ? zoneAll[boss.zone] : undefined;
+      const inst = instanceOf([{ t: "npc", id: boss.id }, ...(zn ? [{ t: "text", v: zn }] : [])], { zone: () => undefined, npc: () => boss.name });
+      if (inst) return { k: "zone", n: inst.name, b: boss.name, base: inst.base, wing: inst.wing || undefined };
+      return { k: "drop", n: zn || boss.name, b: boss.name };
+    }
+    if (it?.soldBy?.length) return { k: "vendor", n: it.soldBy[0].name };
+    return { k: "other", n: "Da verificare" };
+  };
+
   let newest = 0;
   const names: Record<string, string> = {};
   const nameOf = (gd: any, id: number) => { const n = gd?.entities?.item?.[id]?.name || items.get(id)?.name; if (n && !names[id]) names[id] = n; };
@@ -96,7 +168,7 @@ export async function buildAddonData(sql: any) {
         nameOf(gd, r.entity.id);
         const mats = reagentsOf(r, items, spells);
         if (mats) for (const [id] of mats) nameOf(gd, id);
-        return { slot: slotKey(r.slot), id: r.entity.id, alts: (r.alts || []).filter((x: number) => x !== r.entity.id), craft: mats || undefined, ench: r.enchant || undefined };
+        return { slot: slotKey(r.slot), id: r.entity.id, alts: (r.alts || []).filter((x: number) => x !== r.entity.id), craft: mats || undefined, ench: r.enchant || undefined, src: srcOf(r, gd) };
       }),
     }));
     // PNG che vendono un BiS o danno la quest che lo ricompensa (per evidenziarli in gioco)
