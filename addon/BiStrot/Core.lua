@@ -41,6 +41,17 @@ local function itemName(id)
   return n or (DATA.names and DATA.names[id]) or ("oggetto " .. id)
 end
 
+-- link vero dell'oggetto (tooltip al passaggio del mouse, shift-click per linkarlo in chat)
+local QCOL = { [0] = "ff9d9d9d", [1] = "ffffffff", [2] = "ff1eff00", [3] = "ff0070dd", [4] = "ffa335ee", [5] = "ffff8000" }
+local function itemLink(id)
+  if not id then return "?" end
+  local name, link, quality = GetItemInfo(id)
+  if link then return link end
+  if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+  local n = name or (DATA.names and DATA.names[id]) or ("oggetto " .. id)
+  return "|c" .. (QCOL[quality or 1] or "ffffffff") .. "|Hitem:" .. id .. "::::::::::::|h[" .. n .. "]|h|r"
+end
+
 local function itemCount(id)
   if C_Item and C_Item.GetItemCount then
     local ok, n = pcall(C_Item.GetItemCount, id, true)
@@ -266,7 +277,7 @@ local function textCons(spec)
     if c.group ~= group then group = c.group; line(t, " "); line(t, GOLD .. (group ~= "" and group or "Consumabili") .. "|r") end
     local n = 0
     for _, id in ipairs(c.ids) do n = n + itemCount(id) end
-    local name = itemName(c.ids[1])
+    local name = itemLink(c.ids[1])
     if n > 0 then
       line(t, GREEN .. "  ✓  " .. name .. "|r  ×" .. n)
     else
@@ -292,13 +303,13 @@ local function textBis(spec)
   for _, r in ipairs(rows) do
     local slot = SLOT_IT[r.row.slot] or r.row.slot
     if r.status == "ok" then
-      line(t, GREEN .. "✓ " .. slot .. ":|r " .. itemName(r.row.id))
+      line(t, GREEN .. "✓ " .. slot .. ":|r " .. itemLink(r.row.id))
     elseif r.status == "skip" then
       line(t, GREY .. "– " .. slot .. ": arma a due mani|r")
     elseif r.status == "close" then
-      line(t, YELLOW .. "~ " .. slot .. ":|r " .. itemName(r.row.id) .. GREY .. "  (hai " .. itemName(r.current) .. ", " .. spec.rank[r.current] .. ")|r")
+      line(t, YELLOW .. "~ " .. slot .. ":|r " .. itemLink(r.row.id) .. GREY .. "  (hai|r " .. itemLink(r.current) .. GREY .. ", " .. spec.rank[r.current] .. ")|r")
     else
-      line(t, RED .. "✗ " .. slot .. ":|r " .. itemName(r.row.id) .. (r.row.craft and GREY .. "  (da craftare)|r" or ""))
+      line(t, RED .. "✗ " .. slot .. ":|r " .. itemLink(r.row.id) .. (r.row.craft and GREY .. "  (da craftare)|r" or ""))
     end
   end
   line(t, " ")
@@ -317,7 +328,7 @@ local function textCraft(spec)
   if Auctionator then line(t, GREY .. "Prezzi da Auctionator quando li ha.|r") end
   for _, row in ipairs(rows) do
     line(t, " ")
-    line(t, GOLD .. itemName(row.id) .. "|r  " .. GREY .. "(" .. (SLOT_IT[row.slot] or row.slot) .. ")|r")
+    line(t, itemLink(row.id) .. "  " .. GREY .. "(" .. (SLOT_IT[row.slot] or row.slot) .. ")|r")
     local total, known = 0, true
     for _, m in ipairs(row.craft) do
       local id, qty = m[1], m[2]
@@ -328,7 +339,7 @@ local function textCraft(spec)
         if p then total = total + p * need else known = false end
       end
       local col = have >= qty and GREEN or RED
-      line(t, "   " .. col .. have .. "/" .. qty .. "|r  " .. itemName(id) .. (p and GREY .. "  " .. money(p) .. " cad.|r" or ""))
+      line(t, "   " .. col .. have .. "/" .. qty .. "|r  " .. itemLink(id) .. (p and GREY .. "  " .. money(p) .. " cad.|r" or ""))
     end
     local finished = ahPrice(row.id)
     local cost = total > 0 and money(total) or (known and "0" or "?")
@@ -348,7 +359,7 @@ refresh = function()
   local spec, list = currentSpec()
   if not spec then
     frame.head:SetText("Nessuna lista per la tua classe nei dati di BiStrot.")
-    body:SetText("")
+    body:Clear()
     return
   end
   local set = currentSet(spec)
@@ -358,8 +369,9 @@ refresh = function()
   if curTab == "cons" then text = textCons(spec)
   elseif curTab == "bis" then text = textBis(spec)
   else text = textCraft(spec) end
-  body:SetText(text)
-  frame.child:SetHeight(body:GetStringHeight() + 20)
+  body:Clear()
+  for l in (text .. "\n"):gmatch("(.-)\n") do body:AddMessage(l ~= "" and l or " ") end
+  body:ScrollToTop()
   frame.scanBtn:SetShown(curTab == "craft")
   frame.scanBtn:SetEnabled(scan.open and C_AuctionHouse ~= nil and not scan.busy)
   for k, b in pairs(tabs) do b:SetAlpha(k == curTab and 1 or 0.6) end
@@ -426,18 +438,29 @@ local function buildFrame()
   local ls = button(frame, "Lista ▸", 66, function() cycleSet(1) end)
   ls:SetPoint("RIGHT", sp, "LEFT", -4, 0)
 
-  local scroll = CreateFrame("ScrollFrame", nil, frame, "UIPanelScrollFrameTemplate")
-  scroll:SetPoint("TOPLEFT", 14, -82)
-  scroll:SetPoint("BOTTOMRIGHT", -32, 40)
-  frame.child = CreateFrame("Frame", nil, scroll)
-  frame.child:SetSize(410, 400)
-  scroll:SetScrollChild(frame.child)
-  body = frame.child:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  body:SetPoint("TOPLEFT", 0, 0)
-  body:SetWidth(410)
+  -- testo con link cliccabili: ScrollingMessageFrame (rotella per scorrere)
+  body = CreateFrame("ScrollingMessageFrame", nil, frame)
+  body:SetPoint("TOPLEFT", 14, -84)
+  body:SetPoint("BOTTOMRIGHT", -14, 40)
+  body:SetFontObject(GameFontHighlight)
   body:SetJustifyH("LEFT")
-  body:SetJustifyV("TOP")
-  body:SetSpacing(2)
+  body:SetFading(false)
+  body:SetMaxLines(600)
+  body:SetInsertMode("BOTTOM")
+  body:SetHyperlinksEnabled(true)
+  body:EnableMouseWheel(true)
+  body:SetScript("OnMouseWheel", function(self, d)
+    if d > 0 then self:ScrollUp(); self:ScrollUp() else self:ScrollDown(); self:ScrollDown() end
+  end)
+  body:SetScript("OnHyperlinkEnter", function(self, link)
+    GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
+    pcall(GameTooltip.SetHyperlink, GameTooltip, link)
+    GameTooltip:Show()
+  end)
+  body:SetScript("OnHyperlinkLeave", function() GameTooltip:Hide() end)
+  body:SetScript("OnHyperlinkClick", function(self, link, text, button)
+    if SetItemRef then pcall(SetItemRef, link, text, button, self) end
+  end)
 
   frame.scanBtn = button(frame, "Aggiorna prezzi", 130, function()
     if not scan.open then msg("apri prima la casa d'aste."); return end
@@ -522,6 +545,7 @@ ev:RegisterEvent("AUCTION_HOUSE_SHOW")
 ev:RegisterEvent("AUCTION_HOUSE_CLOSED")
 ev:RegisterEvent("BAG_UPDATE_DELAYED")
 ev:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
+ev:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 pcall(ev.RegisterEvent, ev, "COMMODITY_SEARCH_RESULTS_UPDATED")
 pcall(ev.RegisterEvent, ev, "ITEM_SEARCH_RESULTS_UPDATED")
 
@@ -582,5 +606,11 @@ ev:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
     savePrice(id, p)
   elseif event == "BAG_UPDATE_DELAYED" or event == "PLAYER_EQUIPMENT_CHANGED" then
     refresh()
+  elseif event == "GET_ITEM_INFO_RECEIVED" then
+    -- nomi degli oggetti appena arrivati dal server: un solo aggiornamento ogni mezzo secondo
+    if frame and frame:IsShown() and not ev.pending then
+      ev.pending = true
+      C_Timer.After(0.5, function() ev.pending = nil; refresh() end)
+    end
   end
 end)
