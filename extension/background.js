@@ -38,12 +38,13 @@ function pageStart(token, api) {
       p.total = paths.length;
       const quests = new Set();
       const items = new Set();
+      const prio = new Set(); // pezzi con fonte "Unknown": la fonte si legge dalla pagina dell'oggetto
       for (const path of paths) {
         p.step = `Guida ${path.replace(/\/bis-gear-?/, " ").replace("/", " ")}`;
         const html = await fetch(`${WH}/guide/classes/${path}`).then((r) => r.text());
         const j = await send(`${api}?action=upload-guide&path=${encodeURIComponent(path)}`, html);
         if (j.error) p.log.push(`${path}: ${j.error}`);
-        else { j.quests.forEach((q) => quests.add(q)); (j.items || []).forEach((it) => items.add(it)); (j.dropItems || []).forEach((it) => items.add(it)); }
+        else { j.quests.forEach((q) => quests.add(q)); (j.items || []).forEach((it) => items.add(it)); (j.dropItems || []).forEach((it) => items.add(it)); (j.unknownItems || []).forEach((it) => prio.add(it)); }
         p.current++;
         await pause(900);
         // guida "Enchants & Consumables" della stessa specializzazione
@@ -85,7 +86,8 @@ function pageStart(token, api) {
         : [];
       // oggetti-fonte (casse, token): da quali quest arrivano (solo se mancanti o vecchi)
       // al massimo 40 oggetti per aggiornamento, per non far scattare la verifica anti-bot di Wowhead
-      const itemList = (await stale("item", items)).slice(0, 40);
+      const first = await stale("item", prio);
+      const itemList = [...first, ...(await stale("item", items)).filter((id) => !first.includes(id))].slice(0, Math.max(40, first.length));
       p.total += itemList.length;
       for (const id of itemList) {
         p.step = `Oggetto ${id} (fonte e probabilità di drop)`;
@@ -96,12 +98,24 @@ function pageStart(token, api) {
         await pause(900);
       }
       const questList = await stale("quest", quests);
+      const reqItems = new Set();
       p.total += questList.length;
       for (const id of questList) {
         p.step = `Catena quest ${id}`;
         const html = await fetch(`${WH}/quest=${id}`).then((r) => r.text());
         const j = await send(`${api}?action=upload-quest&id=${id}`, html);
-        if (j.error) p.log.push(`quest ${id}: ${j.error}`);
+        if (j.error) p.log.push(`quest ${id}: ${j.error}`); else (j.items || []).forEach((it) => reqItems.add(it));
+        p.current++;
+        await pause(900);
+      }
+      // oggetti richiesti dalle quest (token dei tier): da chi cadono
+      const reqList = (await stale("item", reqItems)).slice(0, 30);
+      p.total += reqList.length;
+      for (const id of reqList) {
+        p.step = `Token ${id} (chi lo droppa)`;
+        const html = await fetch(`${WH}/item=${id}`).then((r) => r.text());
+        const j = await send(`${api}?action=upload-item&id=${id}`, html);
+        if (j.error) p.log.push(`oggetto ${id}: ${j.error}`);
         p.current++;
         await pause(900);
       }

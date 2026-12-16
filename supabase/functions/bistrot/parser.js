@@ -312,7 +312,29 @@ export function parseQuest(html, id) {
   const start = info.match(/Start:\s*\[url=\/forever\/(npc|object|item)=(\d+)[^\]]*\]([^\[]+)\[\/url\]/);
   const end = info.match(/End:\s*\[url=\/forever\/(npc|object|item)=(\d+)[^\]]*\]([^\[]+)\[\/url\]/);
   const side = pick(/Side:\s*(?:\[span[^\]]*\])?([A-Za-z]+)/);
+  // Oggetti richiesti (es. il token del tier o gli "occhi" da portare): link agli oggetti
+  // tra il titolo e la mappa, con la quantità tra parentesi.
+  const requires = [];
+  const h1 = html.indexOf("<h1");
+  const mapAt = html.indexOf("g_mapperData", h1);
+  const descAt = html.indexOf('heading-size-3">Description', h1);
+  const stop = [mapAt, descAt].filter((x) => x > h1).sort((a, b) => a - b)[0] ?? -1;
+  if (h1 >= 0 && stop > h1) {
+    const seg = html.slice(h1, stop);
+    for (const m of seg.matchAll(/item=(\d+)[^"]*"[^>]*>([^<]+)<\/a>(?:<\/span>)?(?:<span[^>]*data-icon-list-quantity="(\d+)"|(?:\s|&nbsp;)*\(\s*(\d+)\s*\))/g)) {
+      if (!requires.some((r) => r.id === +m[1])) requires.push({ id: +m[1], name: decode(m[2]), qty: +(m[3] || m[4]) });
+    }
+  }
+  // Da chi si prendono gli oggetti richiesti (punti "sourcerequirement" della mappa, con la zona).
+  const reqSources = [];
+  const zoneAt = [...html.matchAll(/"zone":"([^"]+)"/g)].map((m) => ({ at: m.index, name: decode(m[1]) }));
+  for (const m of html.matchAll(/\{"type":\d+,"point":"sourcerequirement","name":"([^"]+)"[^{}]*?"id":(\d+)[^{}]*?"item":"([^"]+)"\}/g)) {
+    const zone = [...zoneAt].reverse().find((z) => z.at < m.index)?.name || null;
+    const rec = { item: decode(m[3]), npc: decode(m[1]), npcId: +m[2], zone };
+    if (!reqSources.some((r) => r.item === rec.item && r.npcId === rec.npcId)) reqSources.push(rec);
+  }
   return {
+    requires, reqSources,
     id, name: decode(name), series,
     level: pick(/Level:\s*(\d+)/) ? +pick(/Level:\s*(\d+)/) : null,
     reqLevel: pick(/Requires level\s*(\d+)/) ? +pick(/Requires level\s*(\d+)/) : null,
@@ -642,5 +664,15 @@ export function dropItemsOf(guide) {
   });
   for (const s of guide.sets || []) walk(s.rows);
   for (const g of guide.rankings || []) walk(g.items);
+  return [...ids];
+}
+
+// Pezzi dei set con fonte sconosciuta ("Unknown", "Other"): la fonte si legge dalla pagina dell'oggetto.
+export function unknownItemsOf(guide) {
+  const ids = new Set();
+  for (const st of guide.sets || []) for (const r of st.rows) {
+    const k = r.sources?.[0]?.kind;
+    if ((!k || k === "unknown" || k === "other") && r.entity?.t === "item") ids.add(r.entity.id);
+  }
   return [...ids];
 }

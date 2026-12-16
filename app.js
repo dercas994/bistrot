@@ -1,4 +1,4 @@
-import { instanceOf, RAID_RE, wingMerges } from "./supabase/functions/bistrot/wings.js?v=38";
+import { instanceOf, RAID_RE, wingMerges } from "./supabase/functions/bistrot/wings.js?v=39";
 // BiStrot - logica del sito.
 // Legge il personaggio (Battle.net, tramite la Edge Function) e la lista BiS
 // (Wowhead, già salvata nel database) e costruisce il piano per completarla.
@@ -327,7 +327,7 @@ function questChain(qid) {
   return `<div class="sub"><p class="sub-title">Catena di quest${steps.length > 1 ? ` · ${steps.length} passaggi` : ""}</p>
     <ol class="chain">${steps.map((s) =>
       `<li class="${s.current ? "final" : ""}">${link("quest", s.id, s.name)}${s.current ? ' <span class="chip gold">dà il pezzo</span>' : ""}</li>`).join("")}</ol>
-    ${info ? `<p class="muted small">${info}</p>` : ""}</div>`;
+    ${info ? `<p class="muted small">${info}</p>` : ""}</div>${questRequires(q)}`;
 }
 
 function sourceBlock(r, kinds) {
@@ -1429,7 +1429,7 @@ function easyAlternative(row, key, setRows) {
 function effectiveSet(set) {
   const easy = !!state.easy;
   let replaced = 0;
-  const rows = set.rows.map((row) => {
+  const rows = set.rows.map(resolveSources).map((row) => {
     const d = difficulty(row);
     if (!d) return row;
     const alt = easyAlternative(row, slotKey(row.slot), set.rows);
@@ -1453,4 +1453,61 @@ function hardBlock(row) {
       ${alt.pct ? ` · circa il <b>${alt.pct}%</b> del valore` : ""}${alt.rank ? ` <span class="muted">(${esc(alt.rank)})</span>` : ""}
       <div class="muted small">${renderTokens(alt.sources?.[0]?.tokens || [])}</div></div>` : "";
   return `<div class="hard">⚠️ <b>Difficile:</b> ${esc(row.hard.reason)}</div>${altHtml}`;
+}
+
+
+// ---------------- fonti "Unknown" della guida ----------------
+// Alcune liste (es. Phase 1) scrivono "Unknown": la fonte vera si legge dalla pagina
+// Wowhead dell'oggetto (quest che lo dà, boss che lo droppa, venditore).
+function addEnt(type, id, name) {
+  if (!id || !name) return;
+  const E = (state.bis.entities ||= {});
+  const m = (E[type] ||= {});
+  if (!m[id]?.name) m[id] = { ...(m[id] || {}), name };
+}
+
+function resolveSources(row) {
+  const k = row.sources?.[0]?.kind;
+  if (k && k !== "unknown" && k !== "other") return row;
+  if (row.entity?.t !== "item") return row;
+  const it = state.bis.items?.[row.entity.id];
+  if (!it) return row;
+  const sources = [];
+  if (it.rewardFrom?.length) {
+    const q = pickSide(it.rewardFrom);
+    addEnt("quest", q.id, q.name);
+    sources.push({ kind: "quest", tokens: [{ t: "quest", id: q.id }] });
+  }
+  const boss = (it.droppedBy || []).find((d) => d.boss) || (it.droppedBy || [])[0];
+  if (!sources.length && boss) {
+    addEnt("npc", boss.id, boss.name);
+    const zn = boss.zone && state.bis.zoneNames?.[boss.zone];
+    if (zn) addEnt("zone", boss.zone, zn);
+    const toks = [{ t: "npc", id: boss.id }];
+    if (zn) toks.push({ t: "text", v: "(" }, { t: "zone", id: boss.zone }, { t: "text", v: ")" });
+    if (boss.pct) toks.push({ t: "text", v: `· ${String(boss.pct).replace(".", ",")}%` });
+    sources.push({ kind: "drop", tokens: toks });
+  }
+  if (!sources.length && it.soldBy?.length) {
+    const v = it.soldBy[0];
+    addEnt("npc", v.id, v.name);
+    sources.push({ kind: "vendor", tokens: [{ t: "npc", id: v.id }] });
+  }
+  return sources.length ? { ...row, sources, resolved: true } : row;
+}
+
+// Oggetti da portare per una quest (es. il token del tier) e da chi si prendono.
+function questRequires(q) {
+  if (!q?.requires?.length) return "";
+  const lines = q.requires.map((r) => {
+    const s = (q.reqSources || []).find((x) => x.item === r.name);
+    const it = state.bis.items?.[r.id];
+    const d = (it?.droppedBy || []).find((x) => x.boss) || it?.droppedBy?.[0];
+    const zn = d?.zone && state.bis.zoneNames?.[d.zone];
+    const from = s ? `da ${link("npc", s.npcId, s.npc)}${s.zone ? ` (${esc(s.zone)})` : ""}`
+      : d ? `drop da ${link("npc", d.id, d.name)}${zn ? ` (${esc(zn)})` : ""}${d.pct ? ` · ${String(d.pct).replace(".", ",")}%` : ""}`
+      : it?.soldBy?.length ? `venduto da ${link("npc", it.soldBy[0].id, it.soldBy[0].name)}` : "";
+    return `<li>${link("item", r.id, r.name)}${r.qty > 1 ? ` ×${r.qty}` : ""}${from ? ` <span class="muted small">— ${from}</span>` : ""}</li>`;
+  });
+  return `<div class="sub"><p class="sub-title">Da portare per completarla</p><ul class="reqs">${lines.join("")}</ul></div>`;
 }

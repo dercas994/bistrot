@@ -481,3 +481,6 @@ tr.e-skip td, tr.e-na td { opacity: .55; }
 .gm.opt { opacity: .75; border-style: dashed; }
 .gm.opt i { font-weight: 400; font-size: .78rem; }
 .gz-item.opt { opacity: .9; }
+
+.reqs { margin: 4px 0 0; padding-left: 18px; font-size: .88rem; }
+.reqs li { margin: 3px 0; }

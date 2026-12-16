@@ -19,7 +19,7 @@
 
 import postgres from "npm:postgres@3.4.5";
 import { instanceOf, RAID_RE, wingMerges } from "./wings.js";
-import { diffGuides, dropItemsOf, isChallenge, parseConsumables, parseGuide, parseItemPage, parseQuest, parseStatPriority, parseTalentGuide, questIdsOf, tokenItemsOf } from "./parser.js";
+import { diffGuides, dropItemsOf, isChallenge, parseConsumables, parseGuide, parseItemPage, parseQuest, parseStatPriority, parseTalentGuide, questIdsOf, tokenItemsOf, unknownItemsOf } from "./parser.js";
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { max: 2, prepare: false });
 
@@ -66,14 +66,25 @@ async function getBis(path: string) {
   const [g] = await sql`select data, updated_at from bistrot.guides where path = ${path}`;
   if (!g) throw new HttpError(404, "Guida non ancora scaricata");
   const items: Record<string, any> = {};
-  const tok = [...new Set([...tokenItemsOf(g.data), ...dropItemsOf(g.data)])];
+  const tok = [...new Set([...tokenItemsOf(g.data), ...dropItemsOf(g.data), ...unknownItemsOf(g.data)])];
   if (tok.length) {
     for (const it of await sql`select id, data from bistrot.items where id = any(${tok})`) items[it.id] = it.data;
   }
   const ids = [...new Set([...questIdsOf(g.data), ...Object.values(items).flatMap((it: any) => (it.rewardFrom || []).map((q: any) => q.id))])];
-  const quests: Record<string, unknown> = {};
+  const quests: Record<string, any> = {};
   if (ids.length) {
     for (const q of await sql`select id, data from bistrot.quests where id = any(${ids})`) quests[q.id] = q.data;
+  }
+  // oggetti richiesti dalle quest (es. il token del tier): da chi cadono
+  const req = [...new Set(Object.values(quests).flatMap((q: any) => (q.requires || []).map((r: any) => r.id)))].filter((id) => !items[id]);
+  if (req.length) {
+    for (const it of await sql`select id, data from bistrot.items where id = any(${req})`) items[it.id] = it.data;
+  }
+  // nomi delle zone (per i drop letti dalle pagine degli oggetti, che danno solo l'ID della zona)
+  const zids = [...new Set(Object.values(items).flatMap((it: any) => (it.droppedBy || []).map((d: any) => d.zone)).filter(Boolean).map(String))];
+  const zoneNames: Record<string, string> = {};
+  if (zids.length) {
+    for (const z of await sql`select distinct on (e.key) e.key, e.value->>'name' as name from bistrot.guides, jsonb_each(data->'entities'->'zone') e where e.key = any(${zids})`) zoneNames[z.key] = z.name;
   }
   const [c] = await sql`select data, url, updated_at from bistrot.consumables where path = ${path}`;
   const consumables = c ? { ...c.data, url: c.url, savedAt: c.updated_at } : null;
@@ -86,7 +97,7 @@ async function getBis(path: string) {
   const changes = await sql`
     select id, set_name as set, slot, kind, from_item as "from", to_item as "to", at
     from bistrot.guide_changes where path = ${path} and at > now() - interval '30 days' order by at desc, id limit 60`;
-  return { ...describe(path), ...g.data, savedAt: g.updated_at, quests, items, consumables, talentBuilds, talentTrees, changes, statPriority };
+  return { ...describe(path), ...g.data, savedAt: g.updated_at, quests, items, consumables, talentBuilds, talentTrees, changes, statPriority, zoneNames };
 }
 
 // ---------- caricamento dal browser ----------
@@ -115,7 +126,7 @@ async function uploadGuide(path: string, html: string) {
     insert into bistrot.guides (path, class, spec, variant, data, updated_at)
     values (${path}, ${d.class}, ${d.spec}, ${d.variant}, ${sql.json(data)}, now())
     on conflict (path) do update set data = excluded.data, updated_at = now()`;
-  return { path, sets: g.sets.map((s: any) => `${s.name} (${s.rows.length})`), quests: questIdsOf(g), items: tokenItemsOf(g), dropItems: dropItemsOf(g), changes: changes.length };
+  return { path, sets: g.sets.map((s: any) => `${s.name} (${s.rows.length})`), quests: questIdsOf(g), items: tokenItemsOf(g), dropItems: dropItemsOf(g), unknownItems: unknownItemsOf(g), changes: changes.length };
 }
 
 async function uploadConsumables(path: string, src: string, html: string) {
@@ -186,7 +197,9 @@ async function uploadQuest(id: number, html: string) {
   await sql`
     insert into bistrot.quests (id, data, updated_at) values (${id}, ${sql.json(q)}, now())
     on conflict (id) do update set data = excluded.data, updated_at = now()`;
-  return { id, name: q.name, steps: q.series.length };
+  // oggetti richiesti di cui non si sa già da chi si prendono (es. il token del tier)
+  const items = (q.requires || []).filter((r: any) => !(q.reqSources || []).some((x: any) => x.item === r.name)).map((r: any) => r.id);
+  return { id, name: q.name, steps: q.series.length, items };
 }
 
 // ---------- Battle.net ----------
