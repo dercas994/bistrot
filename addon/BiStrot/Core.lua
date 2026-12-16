@@ -41,6 +41,10 @@ local CLASS_IT = { druid = "Druido", hunter = "Cacciatore", mage = "Mago", palad
   rogue = "Ladro", shaman = "Sciamano", warlock = "Stregone", warrior = "Guerriero" }
 
 local GREEN, YELLOW, RED, GREY, GOLD = "|cff6fd36f", "|cffe8a33d", "|cffe06060", "|cff9d9d9d", "|cffe0b25b"
+-- il font di WoW non ha simboli come ✓ ✗: si usano le icone del gioco
+local OK = "|TInterface\\RaidFrame\\ReadyCheck-Ready:14|t"
+local NO = "|TInterface\\RaidFrame\\ReadyCheck-NotReady:14|t"
+local MID = "|TInterface\\RaidFrame\\ReadyCheck-Waiting:14|t"
 
 local function charKey() return (UnitName("player") or "?") .. "-" .. (GetRealmName() or "?") end
 local function charDB()
@@ -193,7 +197,7 @@ local function defaultSetIndex(spec)
   return 1
 end
 
--- pre-raid completata → lista successiva (Phase 1, Raid BiS...)
+-- pre-raid completata -> lista successiva (Phase 1, Raid BiS...)
 local promotedFrom
 local function currentSet(spec)
   promotedFrom = nil
@@ -346,10 +350,10 @@ local function textCons(spec)
     for _, id in ipairs(c.ids) do n = n + itemCount(id) end
     local name = itemLink(c.ids[1])
     if n > 0 then
-      line(t, GREEN .. "  ✓  " .. name .. "|r  ×" .. n)
+      line(t, GREEN .. "  " .. OK .. " " .. name .. "|r  x" .. n)
     else
       missing = missing + 1
-      line(t, RED .. "  ✗  " .. name .. "|r")
+      line(t, RED .. "  " .. NO .. " " .. name .. "|r")
     end
   end
   line(t, " ")
@@ -370,13 +374,13 @@ local function textBis(spec)
   for _, r in ipairs(rows) do
     local slot = SLOT_IT[r.row.slot] or r.row.slot
     if r.status == "ok" then
-      line(t, GREEN .. "✓ " .. slot .. ":|r " .. itemLink(r.row.id))
+      line(t, OK .. " " .. GREEN .. slot .. ":|r " .. itemLink(r.row.id))
     elseif r.status == "skip" then
-      line(t, GREY .. "– " .. slot .. ": arma a due mani|r")
+      line(t, GREY .. "- " .. slot .. ": arma a due mani|r")
     elseif r.status == "close" then
-      line(t, YELLOW .. "~ " .. slot .. ":|r " .. itemLink(r.row.id) .. GREY .. "  (hai|r " .. itemLink(r.current) .. GREY .. ", " .. spec.rank[r.current] .. ")|r")
+      line(t, MID .. " " .. YELLOW .. slot .. ":|r " .. itemLink(r.row.id) .. GREY .. "  (hai|r " .. itemLink(r.current) .. GREY .. ", " .. spec.rank[r.current] .. ")|r")
     else
-      line(t, RED .. "✗ " .. slot .. ":|r " .. itemLink(r.row.id) .. (r.row.craft and GREY .. "  (da craftare)|r" or ""))
+      line(t, NO .. " " .. RED .. slot .. ":|r " .. itemLink(r.row.id) .. (r.row.craft and GREY .. "  (da craftare)|r" or ""))
     end
   end
   -- incantamenti consigliati dalla guida (pianificatore Wowhead) sui pezzi che indossi
@@ -400,8 +404,8 @@ local function textBis(spec)
     line(t, " ")
     line(t, GOLD .. "Incantamenti|r")
     for _, e in ipairs(ench) do
-      if e.has then line(t, GREEN .. "✓ " .. e.slot .. ":|r incantato" .. GREY .. "  (la guida usa " .. e.name .. ")|r")
-      else line(t, RED .. "✗ " .. e.slot .. ": manca|r — consigliato " .. e.name) end
+      if e.has then line(t, OK .. " " .. GREEN .. e.slot .. ":|r incantato" .. GREY .. "  (la guida usa " .. e.name .. ")|r")
+      else line(t, NO .. " " .. RED .. e.slot .. ": manca|r - consigliato " .. e.name) end
     end
   end
   line(t, " ")
@@ -436,7 +440,7 @@ local function textTalents(spec)
   local mine = myTalents()
   if not mine then
     line(t, GREY .. "Non riesco a leggere i tuoi talenti da qui. Build della guida:|r")
-    for _, b in ipairs(spec.builds) do line(t, "  • " .. b.name) end
+    for _, b in ipairs(spec.builds) do line(t, "  - " .. b.name) end
     return table.concat(t, "\n")
   end
   -- build più vicina ai tuoi talenti
@@ -459,16 +463,16 @@ local function textTalents(spec)
     local code = best.trees[tab] or ""
     for i, tl in ipairs(mine[tab]) do
       local want = tonumber(code:sub(i, i)) or 0
-      if tl.rank < want then add[#add + 1] = tl.name .. " " .. tl.rank .. "→" .. want end
-      if tl.rank > want then rem[#rem + 1] = tl.name .. " " .. tl.rank .. "→" .. want end
+      if tl.rank < want then add[#add + 1] = tl.name .. " " .. tl.rank .. "->" .. want end
+      if tl.rank > want then rem[#rem + 1] = tl.name .. " " .. tl.rank .. "->" .. want end
     end
   end
   if #add > 0 then line(t, " "); line(t, GREEN .. "Da aggiungere|r"); for _, x in ipairs(add) do line(t, "  + " .. x) end end
-  if #rem > 0 then line(t, " "); line(t, RED .. "Da togliere|r"); for _, x in ipairs(rem) do line(t, "  − " .. x) end end
+  if #rem > 0 then line(t, " "); line(t, RED .. "Da togliere|r"); for _, x in ipairs(rem) do line(t, "  - " .. x) end end
   if #spec.builds > 1 then
     line(t, " ")
     line(t, GREY .. "Altre build della guida:|r")
-    for _, b in ipairs(spec.builds) do if b ~= best then line(t, GREY .. "  • " .. b.name .. "|r") end end
+    for _, b in ipairs(spec.builds) do if b ~= best then line(t, GREY .. "  - " .. b.name .. "|r") end end
   end
   return table.concat(t, "\n")
 end
@@ -503,15 +507,14 @@ local function textCraft(spec)
     if finished then
       line(t, "   Pezzo finito in asta: " .. money(finished))
       if known then
-        line(t, "   " .. (total < finished and GREEN .. "→ conviene craftarlo|r" or YELLOW .. "→ conviene comprarlo finito|r"))
+        line(t, "   " .. (total < finished and GREEN .. "-> conviene craftarlo|r" or YELLOW .. "-> conviene comprarlo finito|r"))
       end
     end
   end
   return table.concat(t, "\n")
 end
 
-refresh = function()
-  if not frame or not frame:IsShown() then return end
+local function doRefresh()
   local spec, list = currentSpec()
   if not spec then
     frame.head:SetText("Nessuna lista per la tua classe nei dati di BiStrot.")
@@ -532,6 +535,17 @@ refresh = function()
   frame.scanBtn:SetShown(curTab == "craft")
   frame.scanBtn:SetEnabled(scan.open and C_AuctionHouse ~= nil and not scan.busy)
   for k, b in pairs(tabs) do b:SetAlpha(k == curTab and 1 or 0.6) end
+end
+
+refresh = function()
+  if not frame or not frame:IsShown() then return end
+  local ok, err = pcall(doRefresh)
+  if not ok then
+    frame.head:SetText(RED .. "Errore|r - mandalo a chi ha fatto l'addon:")
+    body:Clear()
+    body:AddMessage(tostring(err))
+    msg("|cffe06060errore:|r " .. tostring(err))
+  end
 end
 
 local function cycleSpec(dir)
@@ -590,9 +604,9 @@ local function buildFrame()
     tabs[k] = b
     x = x + def[3] + 4
   end
-  local sp = button(frame, "Spec ▸", 66, function() cycleSpec(1) end)
+  local sp = button(frame, "Spec >", 66, function() cycleSpec(1) end)
   sp:SetPoint("TOPRIGHT", -12, -52)
-  local ls = button(frame, "Lista ▸", 66, function() cycleSet(1) end)
+  local ls = button(frame, "Lista >", 66, function() cycleSet(1) end)
   ls:SetPoint("RIGHT", sp, "LEFT", -4, 0)
 
   -- testo con link cliccabili: ScrollingMessageFrame (rotella per scorrere)
@@ -624,7 +638,7 @@ local function buildFrame()
     if Auctionator then msg("uso anche i prezzi di Auctionator.") end
     local n = queueScan()
     if n == 0 then msg("niente da cercare."); return end
-    msg("cerco " .. n .. " prezzi in asta…")
+    msg("cerco " .. n .. " prezzi in asta...")
     scanNext()
     refresh()
   end)
@@ -753,7 +767,7 @@ local function unitTooltip(tt, data)
       tt:AddLine(GOLD .. "BiStrot:|r vende il tuo " .. n.status .. ": " .. itemLink(n.item), 1, 1, 1, true)
     else
       local qn = DATA.quests and DATA.quests[n.quest] or "una quest"
-      tt:AddLine(GOLD .. "BiStrot:|r quest \"" .. qn .. "\" → il tuo " .. n.status .. ": " .. itemLink(n.item), 1, 1, 1, true)
+      tt:AddLine(GOLD .. "BiStrot:|r quest \"" .. qn .. "\" -> il tuo " .. n.status .. ": " .. itemLink(n.item), 1, 1, 1, true)
     end
   end
 end
@@ -840,7 +854,7 @@ local function rollSummary(id)
   for who, st in pairs(r.who) do parts[#parts + 1] = who .. ": " .. st end
   if #parts > 0 then
     table.sort(parts)
-    msg(itemLink(id) .. " — " .. table.concat(parts, ", "))
+    msg(itemLink(id) .. " - " .. table.concat(parts, ", "))
   end
   C_Timer.After(60, function() rolls[id] = nil end)
 end
