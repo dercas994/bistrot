@@ -464,3 +464,6 @@ tr.e-skip td, tr.e-na td { opacity: .55; }
 .gz-mname { font-weight: 600; }
 .gz-items { display: flex; flex-direction: column; gap: 3px; font-size: .88rem; }
 @media (max-width: 640px) { .gz-who { margin-left: 0; } .gz-member { grid-template-columns: 1fr; gap: 2px; } }
+.tabs button { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 900px) { .tabs { grid-template-columns: repeat(3, 1fr); } }
+@media (max-width: 420px) { .tabs { grid-template-columns: repeat(2, 1fr); } }
