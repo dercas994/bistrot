@@ -593,11 +593,10 @@ export function parseItemPage(html, id) {
   // "sourcemore" del JSON dell'oggetto: t=6 → creato con una ricetta (spell), s = professione
   const crafted = [];
   for (const m of html.matchAll(/"sourcemore":(\[[^\]]*\])/g)) {
-    const around = html.slice(Math.max(0, m.index - 1500), m.index + 1500);
-    if (!new RegExp(`"id":${id}[,}]`).test(around)) continue;
+    // la ricetta giusta ha lo stesso nome dell'oggetto (nella pagina ci sono anche oggetti simili)
     try {
       for (const x of JSON.parse(m[1])) {
-        if (x.t === 6 && x.ti && (!x.n || decode(x.n) === name) && !crafted.some((c) => c.spell === x.ti)) {
+        if (x.t === 6 && x.ti && x.n && decode(x.n) === name && !crafted.some((c) => c.spell === x.ti)) {
           crafted.push({ spell: x.ti, name: decode(x.n || ""), skill: x.s ?? null });
         }
       }
