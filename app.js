@@ -570,10 +570,11 @@ function renderRaid() {
   update();
 }
 
-const VIEWS = ["gearView", "statView", "raidView", "enchView", "talView"];
+const VIEWS = ["gearView", "statView", "raidView", "enchView", "talView", "guildView"];
 document.querySelectorAll(".tabs [data-view]").forEach((b) => b.addEventListener("click", () => {
   document.querySelectorAll(".tabs [data-view]").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
   for (const v of VIEWS) $(`#${v}`).hidden = b.dataset.view !== v;
+  if (b.dataset.view === "guildView") loadGuild();
   refreshTooltips();
 }));
 
@@ -1265,4 +1266,63 @@ function renderStats() {
     <section class="card"><ol class="prio-list">${rows.map((r) => r.html).join("")}</ol>
       <p class="meta">Il "+X%" sui pezzi nella scheda Equipaggiamento è una stima basata su quest'ordine.</p></section>`;
   el.querySelectorAll("[data-prio]").forEach((b) => b.addEventListener("click", () => { state.prioSel = +b.dataset.prio; render(); }));
+}
+
+
+// ---------------- gilda: istanze da fare insieme ----------------
+async function loadGuild(force = false) {
+  const el = $("#guildView");
+  const c = state.char;
+  if (!c || c.demo) { el.innerHTML = `<section class="card"><h2>Gilda</h2><p>Apri un personaggio vero per vedere la sua gilda.</p></section>`; return; }
+  const key = `${c.region}:${c.slug}`;
+  if (!force && state.guild?.key === key) { renderGuild(); return; }
+  el.innerHTML = `<section class="card"><h2>Gilda</h2><p class="muted">Leggo dall'armory i personaggi di livello 60 della gilda e cosa manca a ognuno…</p></section>`;
+  try {
+    const g = await api({ action: "guild", region: c.region, slug: c.slug });
+    state.guild = { key, data: g };
+    renderGuild();
+  } catch (e) {
+    el.innerHTML = `<section class="card"><h2>Gilda</h2><p>${esc(e.message)}</p></section>`;
+  }
+}
+
+function renderGuild() {
+  const el = $("#guildView");
+  const g = state.guild.data;
+  const people = g.people || [];
+  const color = (cls) => CLASS_COLOR[cls] || "var(--gold)";
+  const nameChip = (p, extra = "") => `<span class="gm" style="--cc:${color(p.cls)}">${esc(p.name)}${extra}</span>`;
+  const shared = g.zones.filter((z) => z.members.length >= 2);
+  const solo = g.zones.filter((z) => z.members.length < 2);
+  const zoneCard = (z, open) => `<details class="gz"${open ? " open" : ""}>
+      <summary>
+        <span class="gz-main"><b>${esc(z.name)}</b>
+          <span class="muted small">${plural(z.members.length, "persona", "persone")} · ${plural(z.pieces, "pezzo", "pezzi")}</span></span>
+        <span class="gz-who">${z.members.map((m) => nameChip(m, ` <b>${m.items.length}</b>`)).join("")}</span>
+      </summary>
+      <div class="gz-body">${z.members.map((m) => `<div class="gz-member"><div class="gz-mname" style="color:${color(m.cls)}">${esc(m.name)}</div>
+        <div class="gz-items">${m.items.map((it) => `<span class="gz-item">${it.icon ? `<img class="cur-ico" src="https://wow.zamimg.com/images/wow/icons/tiny/${esc(it.icon)}.gif" alt="" width="15" height="15">` : ""}${link("item", it.id, it.name, it.quality, true)}${it.boss ? ` <span class="muted small">· ${esc(it.boss)}</span>` : ""}</span>`).join("")}</div></div>`).join("")}
+      </div></details>`;
+  const when = new Date(g.at).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
+  el.innerHTML = `<section class="card"><div class="ov-head"><div><p class="kind">👥 Gilda</p><h2>${esc(g.guild.name)}</h2>
+      <p class="muted small">${plural(people.length, "personaggio", "personaggi")} di livello ${g.level} su ${g.rosterSize} membri · letti alle ${when}${g.hidden ? ` · ${g.hidden} con profilo non visibile` : ""}</p></div>
+      <button type="button" id="guildReload" class="ghost">Aggiorna</button></div>
+      <div class="gpeople">${people.map((p) => `<button type="button" class="gp" data-slug="${esc(p.slug)}" style="--cc:${color(p.cls)}">
+        <b>${esc(p.name)}</b><span>${esc(cap((p.spec || "").replace(/-/g, " ")))} ${esc(CLASS_IT[p.cls] || "")}</span>
+        <span class="gp-bis">BiS ${p.have}/${p.total}</span></button>`).join("")}</div>
+      <p class="meta">Tocca un nome per aprire il suo menù BiS. Liste: la Pre-Raid della specializzazione di ognuno (dedotta dai talenti).</p></section>
+    <section class="card"><h2>Istanze da fare insieme</h2>
+      <p class="muted small">Prima quelle dove servono pezzi a più persone.</p>
+      ${shared.length ? `<div class="gzones">${shared.map((z, i) => zoneCard(z, i === 0)).join("")}</div>` : `<p>Nessuna istanza serve a più di una persona in questo momento.</p>`}
+      ${solo.length ? `<details class="catalog"><summary>Istanze che servono a una persona sola (${solo.length})</summary><div class="gzones">${solo.map((z) => zoneCard(z, false)).join("")}</div></details>` : ""}
+    </section>`;
+  $("#guildReload").addEventListener("click", () => loadGuild(true));
+  el.querySelectorAll("[data-slug]").forEach((b) => b.addEventListener("click", () => {
+    const p = people.find((x) => x.slug === b.dataset.slug);
+    if (!p) return;
+    $("#armory").value = `${p.name}${p.surname ? ` ${p.surname}` : ""}`;
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    lookup(state.char.region, p.slug, p.path || undefined);
+  }));
+  refreshTooltips();
 }

@@ -439,3 +439,28 @@ tr.e-skip td, tr.e-na td { opacity: .55; }
 .catalog h4 { margin: 12px 0 4px; font: 700 .95rem Fraunces, serif; }
 .ref-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .ref-list li { background: #1c150f; border-radius: 8px; padding: 6px 10px; }
+
+/* gilda */
+#guildView { display: grid; gap: 16px; } #guildView[hidden] { display: none; } #guildView > * { min-width: 0; }
+.tabs { grid-template-columns: repeat(6, 1fr); }
+@media (max-width: 760px) { .tabs { grid-template-columns: repeat(3, 1fr); } .tabs button:nth-child(4) { grid-column: auto; } }
+@media (max-width: 420px) { .tabs { grid-template-columns: repeat(2, 1fr); } .tabs button:last-child:nth-child(odd) { grid-column: auto; } }
+.gpeople { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 12px; }
+.gp { text-align: left; background: #1c150f; color: var(--cream); border: 1px solid var(--line); border-left: 4px solid var(--cc); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; font-weight: 400; gap: 1px; }
+.gp b { color: var(--cc); }
+.gp span { font-size: .78rem; color: var(--muted); }
+.gp .gp-bis { color: var(--gold); font-weight: 600; }
+.gzones { display: grid; gap: 8px; margin-top: 10px; }
+.gz { background: #1c150f; border: 1px solid var(--line); border-radius: 12px; }
+.gz summary { list-style: none; cursor: pointer; padding: 10px 12px; display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+.gz summary::-webkit-details-marker { display: none; }
+.gz-main { display: flex; flex-direction: column; min-width: 160px; }
+.gz-main b { font: 700 1.05rem Fraunces, serif; }
+.gz-who { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.gm { border: 1px solid var(--line); border-left: 3px solid var(--cc); border-radius: 999px; padding: 1px 9px; font-size: .82rem; color: var(--cc); background: #241b12; }
+.gm b { color: var(--cream); }
+.gz-body { padding: 0 12px 12px; display: grid; gap: 8px; }
+.gz-member { display: grid; grid-template-columns: 90px 1fr; gap: 8px; align-items: baseline; }
+.gz-mname { font-weight: 600; }
+.gz-items { display: flex; flex-direction: column; gap: 3px; font-size: .88rem; }
+@media (max-width: 640px) { .gz-who { margin-left: 0; } .gz-member { grid-template-columns: 1fr; gap: 2px; } }
