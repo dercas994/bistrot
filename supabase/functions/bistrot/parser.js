@@ -456,8 +456,12 @@ export function parseItemPage(html, id) {
   const rewardFrom = listview(html, "reward-from-q").map((q) => ({ id: q.id, name: q.name, side: q.side ?? 3, level: q.level ?? null, reqLevel: q.reqlevel ?? null }));
   const soldBy = listview(html, "sold-by").map((n) => ({ id: n.id, name: n.name, react: n.react ?? null }));
   const containedIn = listview(html, "contained-in-item").map((n) => ({ id: n.id, name: n.name }));
-  const droppedBy = listview(html, "dropped-by").slice(0, 10).map((n) => ({ id: n.id, name: n.name }));
-  return { id, name, rewardFrom, soldBy, containedIn, droppedBy };
+  const droppedBy = listview(html, "dropped-by")
+    .map((n) => ({ id: n.id, name: n.name, boss: !!n.boss, zone: (n.location || [])[0] ?? null, count: n.count ?? null, outof: n.outof ?? null,
+      pct: n.count && n.outof && n.outof >= 30 ? Math.round((n.count / n.outof) * 1000) / 10 : null }))
+    .sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1)).slice(0, 8);
+  const dropPct = droppedBy.find((d) => d.pct !== null)?.pct ?? null;
+  return { id, name, rewardFrom, soldBy, containedIn, droppedBy, dropPct };
 }
 
 // Pagina di verifica anti-bot al posto del contenuto vero.
@@ -626,4 +630,17 @@ export function statPriorityPathOf(html) {
   const md = extractMarkup(html);
   const m = md.match(/\[nav-item=(guide\/classes\/[^\s\]]*stat[^\s\]]*)/i);
   return m ? m[1] : null;
+}
+
+
+// Oggetti che arrivano da drop (set e classifiche): servono le probabilità di drop.
+export function dropItemsOf(guide) {
+  const ids = new Set();
+  const walk = (rows) => rows.forEach((r) => {
+    const k = r.sources?.[0]?.kind;
+    if ((k === "drop" || k === "zonedrop") && r.entity?.t === "item") ids.add(r.entity.id);
+  });
+  for (const s of guide.sets || []) walk(s.rows);
+  for (const g of guide.rankings || []) walk(g.items);
+  return [...ids];
 }

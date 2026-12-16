@@ -43,7 +43,7 @@ function pageStart(token, api) {
         const html = await fetch(`${WH}/guide/classes/${path}`).then((r) => r.text());
         const j = await send(`${api}?action=upload-guide&path=${encodeURIComponent(path)}`, html);
         if (j.error) p.log.push(`${path}: ${j.error}`);
-        else { j.quests.forEach((q) => quests.add(q)); (j.items || []).forEach((it) => items.add(it)); }
+        else { j.quests.forEach((q) => quests.add(q)); (j.items || []).forEach((it) => items.add(it)); (j.dropItems || []).forEach((it) => items.add(it)); }
         p.current++;
         await pause(900);
         // guida "Enchants & Consumables" della stessa specializzazione
@@ -87,7 +87,7 @@ function pageStart(token, api) {
       const itemList = await stale("item", items);
       p.total += itemList.length;
       for (const id of itemList) {
-        p.step = `Fonte oggetto ${id}`;
+        p.step = `Oggetto ${id} (fonte e probabilità di drop)`;
         const html = await fetch(`${WH}/item=${id}`).then((r) => r.text());
         const j = await send(`${api}?action=upload-item&id=${id}`, html);
         if (j.error) p.log.push(`oggetto ${id}: ${j.error}`); else (j.quests || []).forEach((q) => quests.add(q));

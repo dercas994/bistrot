@@ -18,7 +18,7 @@
 // e le invia qui, dove vengono analizzate e salvate nello schema "bistrot".
 
 import postgres from "npm:postgres@3.4.5";
-import { diffGuides, isChallenge, parseConsumables, parseGuide, parseItemPage, parseQuest, parseStatPriority, parseTalentGuide, questIdsOf, tokenItemsOf } from "./parser.js";
+import { diffGuides, dropItemsOf, isChallenge, parseConsumables, parseGuide, parseItemPage, parseQuest, parseStatPriority, parseTalentGuide, questIdsOf, tokenItemsOf } from "./parser.js";
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { max: 2, prepare: false });
 
@@ -65,7 +65,7 @@ async function getBis(path: string) {
   const [g] = await sql`select data, updated_at from bistrot.guides where path = ${path}`;
   if (!g) throw new HttpError(404, "Guida non ancora scaricata");
   const items: Record<string, any> = {};
-  const tok = tokenItemsOf(g.data);
+  const tok = [...new Set([...tokenItemsOf(g.data), ...dropItemsOf(g.data)])];
   if (tok.length) {
     for (const it of await sql`select id, data from bistrot.items where id = any(${tok})`) items[it.id] = it.data;
   }
@@ -114,7 +114,7 @@ async function uploadGuide(path: string, html: string) {
     insert into bistrot.guides (path, class, spec, variant, data, updated_at)
     values (${path}, ${d.class}, ${d.spec}, ${d.variant}, ${sql.json(data)}, now())
     on conflict (path) do update set data = excluded.data, updated_at = now()`;
-  return { path, sets: g.sets.map((s: any) => `${s.name} (${s.rows.length})`), quests: questIdsOf(g), items: tokenItemsOf(g), changes: changes.length };
+  return { path, sets: g.sets.map((s: any) => `${s.name} (${s.rows.length})`), quests: questIdsOf(g), items: tokenItemsOf(g), dropItems: dropItemsOf(g), changes: changes.length };
 }
 
 async function uploadConsumables(path: string, src: string, html: string) {
