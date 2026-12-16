@@ -35,6 +35,8 @@ function lua(v: any, ind = ""): string {
 }
 
 const PRE = /pre.?(raid|bis)/i;
+// pagine di verifica anti-bot finite nei dati per sbaglio
+const BAD_NAME = /javascript is disabled|human verification|just a moment/i;
 const CONS_FALLBACK: Record<string, string> = {
   "rogue/assassination/bis-gear": "rogue/combat/bis-gear", "rogue/subtlety/bis-gear": "rogue/combat/bis-gear",
   "priest/discipline/bis-gear": "druid/restoration/bis-gear", "priest/holy/bis-gear": "druid/restoration/bis-gear",
@@ -210,7 +212,8 @@ export async function buildAddonData(sql: any) {
     const npcName = npc ? names.npc(npc.id) : undefined;
     const questSrc = (qid: number) => {
       const qd = quests.get(qid);
-      return { k: "quest", n: qd?.name || gd.entities?.quest?.[qid]?.name || "Quest", s: qd?.start?.name, q: qid };
+      const ok = qd?.name && !BAD_NAME.test(qd.name);
+      return { k: "quest", n: (ok && qd.name) || gd.entities?.quest?.[qid]?.name || "Quest", s: ok ? qd?.start?.name : undefined, q: qid };
     };
     // cassa / token ricompensa di una quest
     const box = toks.find((t: any) => t.t === "item");
@@ -283,6 +286,7 @@ export async function buildAddonData(sql: any) {
     };
     const questStart = (qid: number) => {
       const qd = quests.get(qid);
+      if (!qd || BAD_NAME.test(qd.name || "")) return 0;
       if (qd?.name) questNames[qid] = qd.name;
       if (qd?.start?.t === "npc") { npcNames[qd.start.id] = qd.start.name; return qd.start.id; }
       return 0;
