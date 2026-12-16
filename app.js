@@ -1,4 +1,4 @@
-import { instanceOf, RAID_RE, wingMerges } from "./supabase/functions/bistrot/wings.js?v=39";
+import { instanceOf, RAID_RE, wingMerges } from "./supabase/functions/bistrot/wings.js?v=40";
 // BiStrot - logica del sito.
 // Legge il personaggio (Battle.net, tramite la Edge Function) e la lista BiS
 // (Wowhead, già salvata nel database) e costruisce il piano per completarla.
@@ -1472,6 +1472,7 @@ function resolveSources(row) {
   if (row.entity?.t !== "item") return row;
   const it = state.bis.items?.[row.entity.id];
   if (!it) return row;
+  addEnt("item", row.entity.id, it.name);
   const sources = [];
   if (it.rewardFrom?.length) {
     const q = pickSide(it.rewardFrom);

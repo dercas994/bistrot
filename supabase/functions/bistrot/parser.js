@@ -289,6 +289,79 @@ export function setsFromRankings(rankings) {
   return sets;
 }
 
+
+// ---------- [gear-planner=classe/razza/CODICE] ----------
+// Il codice è una sequenza di interi a lunghezza variabile in base64url (stile UTF-8:
+// gli 1 iniziali del primo carattere dicono quanti caratteri seguono). Dopo l'intestazione
+// (versione, livello, talenti...) c'è il numero di slot e, per ognuno:
+// [quanti valori extra, slot, oggetto, ...extra (incantamento)].
+const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+function plannerInts(code) {
+  const v = [...code].map((ch) => B64.indexOf(ch));
+  if (v.some((x) => x < 0)) return null;
+  const out = [];
+  let i = 0;
+  while (i < v.length) {
+    const x = v[i];
+    let n = 0;
+    while (n < 5 && x & (32 >> n)) n++;
+    const len = n + 1;
+    if (i + len > v.length) return null;
+    let data = x & ((1 << (5 - n)) - 1);
+    for (let k = 1; k < len; k++) data = data * 64 + v[i + k];
+    let off = 0;
+    for (let m = 0; m < n; m++) off += 2 ** (5 - m + 6 * m);
+    out.push(off + data);
+    i += len;
+  }
+  return out;
+}
+
+const PLANNER_SLOT = { 1: "Head", 2: "Neck", 3: "Shoulders", 5: "Chest", 6: "Waist", 7: "Legs", 8: "Feet", 9: "Wrist", 10: "Hands",
+  11: "Ring 1", 12: "Ring 2", 13: "Trinket 1", 14: "Trinket 2", 15: "Back", 16: "Main Hand", 17: "Off Hand", 18: "Ranged" };
+
+export function decodePlanner(code) {
+  const a = plannerInts(code);
+  if (!a) return null;
+  // L'intestazione ha lunghezza variabile: cerca il punto da cui N slot consumano esattamente il resto.
+  for (let i = 0; i < a.length; i++) {
+    const n = a[i];
+    if (n < 5 || n > 30) continue;
+    let j = i + 1, ok = true;
+    const slots = [];
+    for (let k = 0; k < n; k++) {
+      const extra = a[j], slot = a[j + 1], item = a[j + 2];
+      if (extra === undefined || item === undefined || extra > 6 || slot > 40 || item < 1) { ok = false; break; }
+      slots.push({ slot, item, extra: a.slice(j + 3, j + 3 + extra) });
+      j += 3 + extra;
+    }
+    if (ok && j === a.length) return slots;
+  }
+  return null;
+}
+
+// Set dalle schede con un pianificatore. Le fonti si prendono dalle classifiche della guida.
+export function setsFromPlanners(md, rankings) {
+  const src = new Map();
+  for (const g of rankings) for (const x of g.items) if (x.entity?.t === "item" && !src.has(x.entity.id)) src.set(x.entity.id, x.sources);
+  const sets = [];
+  for (const m of md.matchAll(/\[gear-planner=([a-z-]+)\/([a-z-]+)\/([A-Za-z0-9_-]+)\]/gi)) {
+    const slots = decodePlanner(m[3]);
+    if (!slots) continue;
+    const rows = slots.filter((x) => PLANNER_SLOT[x.slot]).sort((a, b) => a.slot - b.slot).map((x) => ({
+      slot: PLANNER_SLOT[x.slot], entity: { t: "item", id: x.item }, alts: [x.item],
+      sources: src.get(x.item) || [{ kind: "unknown", tokens: [{ t: "text", v: "Unknown" }] }],
+      ...(x.extra.length ? { enchant: x.extra[0] } : {}),
+    }));
+    if (rows.length < 5) continue;
+    const tab = tabStackAt(md, m.index).filter((n) => n && !/^gear$/i.test(n)).pop() || headingBefore(md, m.index) || "BiS";
+    let name = tab, k = 2;
+    while (sets.some((x) => x.name === name)) name = `${tab} (${k++})`;
+    sets.push({ name, rows, planner: `${m[1]}/${m[2]}/${m[3]}` });
+  }
+  return sets;
+}
+
 export function parseGuide(html) {
   const md = extractMarkup(html);
   const entities = extractEntities(html);
@@ -296,6 +369,8 @@ export function parseGuide(html) {
   const updated = (html.match(/class="date-tip"[^>]*>\s*([\d/]+)/) || [])[1] || null;
   const rankings = parseRankings(md);
   const sets = parseSets(md);
+  const planned = setsFromPlanners(md, rankings);
+  for (const p of planned) if (!sets.some((x) => x.name.toLowerCase() === p.name.toLowerCase())) sets.push(p);
   if (!sets.length) sets.push(...setsFromRankings(rankings));
   // Tiene solo le entità citate, per alleggerire la risposta.
   const used = {};

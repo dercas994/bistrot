@@ -87,7 +87,7 @@ function pageStart(token, api) {
       // oggetti-fonte (casse, token): da quali quest arrivano (solo se mancanti o vecchi)
       // al massimo 40 oggetti per aggiornamento, per non far scattare la verifica anti-bot di Wowhead
       const first = await stale("item", prio);
-      const itemList = [...first, ...(await stale("item", items)).filter((id) => !first.includes(id))].slice(0, Math.max(40, first.length));
+      const itemList = [...first, ...(await stale("item", items)).filter((id) => !first.includes(id))].slice(0, Math.max(40, Math.min(first.length, 60)));
       p.total += itemList.length;
       for (const id of itemList) {
         p.step = `Oggetto ${id} (fonte e probabilità di drop)`;
