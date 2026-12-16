@@ -9,7 +9,7 @@ const $ = (s, root = document) => root.querySelector(s);
 const unesc = (s) => { const t = document.createElement("textarea"); t.innerHTML = String(s ?? ""); return t.value; };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-const state = { char: null, guides: [], bis: null };
+const state = { char: null, guides: [], bis: null, easy: (() => { try { return localStorage.getItem("bistrot:easy") === "1"; } catch (_) { return false; } })() };
 
 // ---------------- utilità ----------------
 async function api(params) {
@@ -284,6 +284,7 @@ function pieceRow(p, extra = "") {
   const r = p.r;
   const rep = repBlock(r.row);
   if (rep) extra = rep + extra;
+  if (r.status !== "ok") { const hb = hardBlock(r.row); if (hb) extra = hb + extra; }
   if (r.key === "MAIN_HAND" && r.current[0]?.inv === "TWOHWEAPON" && state.bis.sets.length) {
     extra = `<div><span class="muted">Usi un'arma a due mani: per passare a questa ti serve anche la mano secondaria della lista.</span></div>` + extra;
   }
@@ -403,6 +404,8 @@ function renderOverview(set, rows) {
       <div><h2>Il tuo set</h2><p class="muted small">Lista: ${esc(set.name)}</p></div>
       <div class="ov-score"><b>${ok}<small>/${rows.length}</small></b><span>pezzi BiS</span></div>
     </div>
+    <label class="switch"><input type="checkbox" id="easyToggle"${state.easy ? " checked" : ""}>
+      <span><b>Percorso facile</b> · sostituisce i pezzi difficili (reputazioni alte, drop rari o casuali) con l'alternativa migliore facile da ottenere${state.easy && set.replaced ? ` · <b>${set.replaced}</b> ${set.replaced === 1 ? "pezzo sostituito" : "pezzi sostituiti"}` : ""}</span></label>
     <div class="pbar"><i class="ok" style="width:${pct(ok)}"></i><i class="close" style="width:${pct(close)}"></i></div>
     <p class="legend"><span><i class="dot ok"></i>Hai il BiS</span><span><i class="dot close"></i>Alternativa buona</span><span><i class="dot missing"></i>Da prendere</span>
       <span class="muted">Tocca uno slot per vedere dove si prende</span></p>
@@ -438,7 +441,8 @@ function renderPickers(selectedPath, selectedSet) {
 }
 
 function render() {
-  const set = state.bis.sets[+$("#set").value || 0];
+  const baseSet = state.bis.sets[+$("#set").value || 0];
+  const set = effectiveSet(baseSet);
   const rows = analyse(set, state.char).map((r, idx) => ({ ...r, idx }));
   state.gains = computeGains(rows);
   const plan = buildPlan(rows);
@@ -448,6 +452,11 @@ function render() {
   const news = changesFor(set);
   renderNews(set, news);
   $("#overview").innerHTML = renderOverview(set, rows);
+  rows.forEach((r) => {
+    if (r.status === "ok") return;
+    const mark = r.row.easyFrom ? '<span class="tile-easy" title="Alternativa facile">💡</span>' : r.row.hard ? '<span class="tile-easy" title="Pezzo difficile">⚠️</span>' : "";
+    if (mark) $(`#overview .tile[data-piece="${r.idx}"]`)?.insertAdjacentHTML("beforeend", mark);
+  });
   const newSlots = new Set(news.filter((c) => c.unseen && c.slot).map((c) => c.slot));
   rows.forEach((r) => {
     if (!newSlots.has(r.row.slot)) return;
@@ -465,6 +474,11 @@ function render() {
         ${okRows.map((r) => pieceRow({ r })).join("")}</details>`
     : "";
 
+  $("#easyToggle")?.addEventListener("change", (e) => {
+    state.easy = e.target.checked;
+    try { localStorage.setItem("bistrot:easy", state.easy ? "1" : ""); } catch (_) { /* ok */ }
+    render();
+  });
   $("#overview").querySelectorAll(".tile").forEach((t) => t.addEventListener("click", () => {
     const idx = +t.dataset.piece;
     let target;
@@ -1325,4 +1339,90 @@ function renderGuild() {
     lookup(state.char.region, p.slug, p.path || undefined);
   }));
   refreshTooltips();
+}
+
+
+// ---------------- pezzi difficili e alternative più facili ----------------
+// Difficile = reputazione alta non ancora raggiunta, drop casuale/BoE, PvP, Black Market,
+// oppure drop raro (< 5% secondo Wowhead). Le alternative vengono dalle classifiche per slot
+// della guida e dagli altri set (es. "Low Effort"), valutate con la priorità delle statistiche.
+function difficulty(row) {
+  const srcs = row.sources || [];
+  const first = srcs[0]?.kind;
+  const toks = srcs.flatMap((s) => s.tokens);
+  const text = toks.filter((t) => t.t === "text").map((t) => t.v).join(" ").toLowerCase();
+  const f = toks.find((t) => t.t === "faction");
+  if (first === "reputation" || (f && srcs.length === 1)) {
+    const need = TIERS.findIndex((t) => text.includes(t));
+    const name = f ? (ent("faction", f.id).name || "la fazione") : "la fazione";
+    const r = f && (state.char?.reputations || []).find((x) => x.id === f.id);
+    const tier = r ? (r.tier ?? TIERS.indexOf(String(r.standing || "").toLowerCase())) : 3;
+    if (need >= 6 && tier < need) return { kind: "rep", reason: `serve ${TIER_IT[need]} con ${name} (${r ? `sei ${TIER_IT[tier]}` : "mai incontrata"})` };
+    if (need < 0 && first === "reputation" && !r) return { kind: "rep", reason: `reputazione con ${name}` };
+  }
+  if (first === "pvp") return { kind: "pvp", reason: "grado PvP" };
+  if (first === "blackmarket") return { kind: "bm", reason: "Black Market" };
+  if (first === "zonedrop" || /world drop|world boe|\bboe\b/.test(text)) return { kind: "random", reason: "drop casuale, non da un boss preciso" };
+  const it = row.entity?.t === "item" ? state.bis.items?.[row.entity.id] : null;
+  if (first === "drop" && typeof it?.dropPct === "number" && it.dropPct < 5) {
+    const who = it.droppedBy?.[0]?.name;
+    return { kind: "rare", reason: `drop raro: ${String(it.dropPct).replace(".", ",")}%${who ? ` da ${who}` : ""}` };
+  }
+  return null;
+}
+
+const RANK_ORDER = (r) => (/^bis/i.test(r) ? 0 : /great/i.test(r) ? 1 : /good/i.test(r) ? 2 : 3);
+
+function easyAlternative(row, key, setRows) {
+  if (!key) return null;
+  const w = statWeights(currentPrioList());
+  const taken = new Set(setRows.filter((r) => slotKey(r.slot) === key && r.entity?.t === "item").map((r) => r.entity.id));
+  const cand = new Map();
+  for (const g of state.bis.rankings || []) {
+    if (slotKey(g.group) !== key) continue;
+    for (const x of g.items) if (x.entity.t === "item") cand.set(x.entity.id, { entity: x.entity, sources: x.sources, rank: x.rank });
+  }
+  for (const s of state.bis.sets) for (const r of s.rows) {
+    if (slotKey(r.slot) === key && r.entity?.t === "item" && !cand.has(r.entity.id)) cand.set(r.entity.id, { entity: r.entity, sources: r.sources, rank: s.name });
+  }
+  for (const id of taken) cand.delete(id);
+  const bisStats = ent("item", row.entity.id).stats;
+  const bisScore = w && bisStats ? scoreStats(bisStats, w) : null;
+  const list = [...cand.values()].filter((x) => !difficulty(x)).map((x) => {
+    const st = ent("item", x.entity.id).stats;
+    const sc = w && st ? scoreStats(st, w) : null;
+    return { ...x, score: sc, pct: bisScore && sc !== null ? Math.round((sc / bisScore) * 100) : null };
+  });
+  list.sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || RANK_ORDER(a.rank) - RANK_ORDER(b.rank));
+  return list[0] || null;
+}
+
+// Set "effettivo": in modalità facile i pezzi difficili sono sostituiti dall'alternativa.
+function effectiveSet(set) {
+  const easy = !!state.easy;
+  let replaced = 0;
+  const rows = set.rows.map((row) => {
+    const d = difficulty(row);
+    if (!d) return row;
+    const alt = easyAlternative(row, slotKey(row.slot), set.rows);
+    const info = { ...row, hard: d, easyAlt: alt };
+    if (!easy || !alt) return info;
+    replaced++;
+    return { slot: row.slot, entity: alt.entity, alts: [alt.entity.id], sources: alt.sources, easyFrom: { row, hard: d, pct: alt.pct, rank: alt.rank } };
+  });
+  return { ...set, rows, replaced };
+}
+
+function hardBlock(row) {
+  if (row.easyFrom) {
+    const f = row.easyFrom;
+    return `<div class="easy"><b>💡 Alternativa più facile</b> al posto di ${entLink("item", f.row.entity.id, true)}
+      <span class="muted">(${esc(f.hard.reason)})</span>${f.pct ? ` · vale circa il <b>${f.pct}%</b> del BiS` : ""}${f.rank ? ` · ${esc(f.rank)} su Wowhead` : ""}</div>`;
+  }
+  if (!row.hard) return "";
+  const alt = row.easyAlt;
+  const altHtml = alt ? `<div class="easy"><b>💡 Più facile:</b> ${icon(alt.entity.id) ? `<img class="cur-ico" src="https://wow.zamimg.com/images/wow/icons/tiny/${esc(ent("item", alt.entity.id).icon)}.gif" alt="" width="15" height="15">` : ""}${entLink("item", alt.entity.id, true)}
+      ${alt.pct ? ` · circa il <b>${alt.pct}%</b> del valore` : ""}${alt.rank ? ` <span class="muted">(${esc(alt.rank)})</span>` : ""}
+      <div class="muted small">${renderTokens(alt.sources?.[0]?.tokens || [])}</div></div>` : "";
+  return `<div class="hard">⚠️ <b>Difficile:</b> ${esc(row.hard.reason)}</div>${altHtml}`;
 }

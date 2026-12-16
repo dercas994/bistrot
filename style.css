@@ -467,3 +467,12 @@ tr.e-skip td, tr.e-na td { opacity: .55; }
 .tabs button { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 900px) { .tabs { grid-template-columns: repeat(3, 1fr); } }
 @media (max-width: 420px) { .tabs { grid-template-columns: repeat(2, 1fr); } }
+
+/* pezzi difficili / alternative */
+.hard { font-size: .85rem; color: #f0c27a; margin-top: 4px; }
+.easy { font-size: .85rem; margin-top: 4px; padding: 6px 10px; border-radius: 8px; background: #1d2a1e; border: 1px solid #2f5a32; }
+.easy b { color: var(--green); }
+.switch { display: flex; gap: 10px; align-items: flex-start; margin: 12px 0 0; font-weight: 400; color: var(--cream); font-size: .88rem; cursor: pointer; }
+.switch input { width: 20px; height: 20px; accent-color: var(--green); flex: none; margin-top: 1px; }
+.switch b { color: var(--green); }
+.tile-easy { position: absolute; bottom: 4px; right: 5px; font-size: .75rem; }
