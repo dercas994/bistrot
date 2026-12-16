@@ -508,29 +508,36 @@ function renderRaid() {
       <a href="${esc(c.url)}" target="_blank" rel="noopener">Apri la guida</a></p></section>`;
     return;
   }
-  const body = order.map((s) => {
-    const blocks = s.blocks.map((b) => {
+  // ID stabile di una voce: il primo oggetto citato (così le spunte restano anche se la guida cambia ordine)
+  const keyOf = (toks, fallback) => { const f = toks.find((t) => t.id); return f ? `${f.t}${f.id}` : fallback; };
+  const checkItem = (id, label, i, ordered) => `<li><label><input type="checkbox" data-check="${id}"${done[id] ? " checked" : ""}>
+      ${ordered ? `<span class="num">${i + 1}.</span>` : ""}<span>${label}</span></label></li>`;
+  const rowLabel = (t, r) => {
+    const first = renderTokens(r[0]);
+    const rest = r.slice(1).map((cell, ci) => cell.length ? `<span class="ref-meta"><i>${esc(t.head[ci + 1] || "")}</i> ${renderTokens(cell)}</span>` : "").join("");
+    return `<span class="ref-item">${first}</span>${rest}`;
+  };
+  const body = order.map((s, si) => {
+    // Se la guida ha una checklist (elenco), si spunta solo quella; le tabelle sono il catalogo delle alternative.
+    const lists = s.blocks.filter((b) => b.list && b.list.length >= 3);
+    const hasChecklist = lists.length > 0;
+    const checkBlocks = hasChecklist ? lists : s.blocks.filter((b) => b.table);
+    const refBlocks = hasChecklist ? s.blocks.filter((b) => !lists.includes(b)) : s.blocks.filter((b) => !b.table);
+    const checks = checkBlocks.map((b, bi) => {
       const h = b.heading ? `<h3>${esc(b.heading)}</h3>` : "";
-      if (b.list) {
-        const items = b.list.map((toks, i) => {
-          const id = `c${n++}`;
-          return `<li><label><input type="checkbox" data-check="${id}"${done[id] ? " checked" : ""}>
-            ${b.ordered ? `<span class="num">${i + 1}.</span>` : ""}<span>${renderTokens(toks)}</span></label></li>`;
-        }).join("");
-        return `${h}<ul class="checklist">${items}</ul>`;
-      }
-      const t = b.table;
-      const rows = t.rows.map((r) => {
-        const id = `c${n++}`;
-        return `<tr class="${done[id] ? "checked" : ""}"><td class="chk"><input type="checkbox" data-check="${id}"${done[id] ? " checked" : ""} aria-label="Fatto"></td>
-          ${r.map((cell) => `<td>${renderTokens(cell)}</td>`).join("")}</tr>`;
-      }).join("");
-      return `${h}<div class="table-wrap"><table><thead><tr><th class="chk">✓</th>${t.head.map((x) => `<th>${esc(x)}</th>`).join("")}</tr></thead>
-        <tbody>${rows}</tbody></table></div>`;
+      const items = b.list
+        ? b.list.map((toks, i) => checkItem(keyOf(toks, `s${si}b${bi}i${i}`), renderTokens(toks), i, b.ordered)).join("")
+        : b.table.rows.map((r, i) => checkItem(keyOf(r.slice(1).flat(), `s${si}b${bi}r${i}`), rowLabel(b.table, r), i, false)).join("");
+      return `${h}<ul class="checklist">${items}</ul>`;
     }).join("");
-    const title = s.kind === "consumables" ? "Consumabili" : "Incantamenti";
-    return `<section class="card raid" data-section><header class="raid-head"><div><p class="kind">${title}</p><h2>${esc(s.title)}</h2></div>
-      <span class="progress" data-progress></span></header>${blocks}</section>`;
+    const refs = refBlocks.map((b) => {
+      const h = b.heading ? `<h4>${esc(b.heading)}</h4>` : "";
+      if (b.list) return `${h}<ul class="ref-list">${b.list.map((toks) => `<li>${renderTokens(toks)}</li>`).join("")}</ul>`;
+      return `${h}<ul class="ref-list">${b.table.rows.map((r) => `<li>${rowLabel(b.table, r)}</li>`).join("")}</ul>`;
+    }).join("");
+    const refHtml = refs ? `<details class="catalog"><summary>Tutte le alternative per categoria</summary>${refs}</details>` : "";
+    return `<section class="card raid" data-section><header class="raid-head"><div><p class="kind">Consumabili</p><h2>${esc(s.title)}</h2></div>
+      <span class="progress" data-progress></span></header>${checks}${refHtml}</section>`;
   }).join("");
   const saved = c.updated ? ` · aggiornata da Wowhead il ${esc(c.updated)}` : "";
   el.innerHTML = `<section class="card"><h2>Consumabili per il raid</h2>

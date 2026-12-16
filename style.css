@@ -429,3 +429,13 @@ tr.e-skip td, tr.e-na td { opacity: .55; }
 @media (max-width: 640px) { .g-left { margin-left: 0; width: 100%; } }
 @media (max-width: 420px) { .tabs button:last-child:nth-child(odd) { grid-column: span 2; } }
 @media (min-width: 421px) and (max-width: 760px) { .tabs button:nth-child(4) { grid-column: 1 / span 2; } .tabs button:nth-child(4) ~ button { grid-column: span 1; } }
+
+/* consumabili: checklist + catalogo */
+.checklist .ref-item, .ref-list .ref-item { font-weight: 600; }
+.ref-meta { display: block; font-size: .84rem; color: var(--muted); }
+.ref-meta i { font-style: normal; text-transform: uppercase; font-size: .72rem; letter-spacing: .04em; margin-right: 4px; }
+.catalog { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
+.catalog summary { cursor: pointer; font-weight: 600; color: var(--gold); }
+.catalog h4 { margin: 12px 0 4px; font: 700 .95rem Fraunces, serif; }
+.ref-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.ref-list li { background: #1c150f; border-radius: 8px; padding: 6px 10px; }
