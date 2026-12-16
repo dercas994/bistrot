@@ -313,6 +313,7 @@ local function queueScan()
 end
 
 local refresh -- definita più sotto (finestra)
+local setLines
 
 local function scanNext()
   if not scan.open or not C_AuctionHouse then scan.busy = nil; return end
@@ -514,11 +515,54 @@ local function textCraft(spec)
   return table.concat(t, "\n")
 end
 
+local function lineButton(i)
+  local b = frame.lines[i]
+  if b then return b end
+  b = CreateFrame("Button", nil, frame.child)
+  b.fs = b:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  b.fs:SetPoint("TOPLEFT")
+  b.fs:SetWidth(450)
+  b.fs:SetJustifyH("LEFT")
+  if b.fs.SetWordWrap then b.fs:SetWordWrap(true) end
+  b:SetScript("OnEnter", function(self)
+    if not self.link then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    pcall(GameTooltip.SetHyperlink, GameTooltip, self.link)
+    GameTooltip:Show()
+  end)
+  b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  b:SetScript("OnClick", function(self)
+    if self.full and IsModifiedClick and IsModifiedClick("CHATLINK") and ChatEdit_InsertLink then ChatEdit_InsertLink(self.full) end
+  end)
+  frame.lines[i] = b
+  return b
+end
+
+setLines = function(text)
+  local y, i = 0, 0
+  for l in (text .. "\n"):gmatch("(.-)\n") do
+    i = i + 1
+    local b = lineButton(i)
+    b.fs:SetText(l ~= "" and l or " ")
+    b.full = l:match("(|c%x+|Hitem:.-|h.-|h|r)")
+    b.link = l:match("|H(item:[^|]+)|h")
+    local h = math.max(14, (b.fs:GetStringHeight() or 14) + 3)
+    b:SetSize(450, h)
+    b:ClearAllPoints()
+    b:SetPoint("TOPLEFT", frame.child, "TOPLEFT", 0, -y)
+    b:Show()
+    y = y + h
+  end
+  for k = i + 1, #frame.lines do frame.lines[k]:Hide() end
+  frame.child:SetHeight(math.max(10, y))
+  frame.scroll:SetVerticalScroll(0)
+end
+
 local function doRefresh()
   local spec, list = currentSpec()
   if not spec then
     frame.head:SetText("Nessuna lista per la tua classe nei dati di BiStrot.")
-    body:Clear()
+    setLines("")
     return
   end
   local set = currentSet(spec)
@@ -529,9 +573,7 @@ local function doRefresh()
   elseif curTab == "bis" then text = textBis(spec)
   elseif curTab == "tal" then text = textTalents(spec)
   else text = textCraft(spec) end
-  body:Clear()
-  for l in (text .. "\n"):gmatch("(.-)\n") do body:AddMessage(l ~= "" and l or " ") end
-  body:ScrollToTop()
+  setLines(text)
   frame.scanBtn:SetShown(curTab == "craft")
   frame.scanBtn:SetEnabled(scan.open and C_AuctionHouse ~= nil and not scan.busy)
   for k, b in pairs(tabs) do b:SetAlpha(k == curTab and 1 or 0.6) end
@@ -542,8 +584,7 @@ refresh = function()
   local ok, err = pcall(doRefresh)
   if not ok then
     frame.head:SetText(RED .. "Errore|r - mandalo a chi ha fatto l'addon:")
-    body:Clear()
-    body:AddMessage(tostring(err))
+    pcall(setLines, tostring(err))
     msg("|cffe06060errore:|r " .. tostring(err))
   end
 end
@@ -609,29 +650,20 @@ local function buildFrame()
   local ls = button(frame, "Lista >", 66, function() cycleSet(1) end)
   ls:SetPoint("RIGHT", sp, "LEFT", -4, 0)
 
-  -- testo con link cliccabili: ScrollingMessageFrame (rotella per scorrere)
-  body = CreateFrame("ScrollingMessageFrame", nil, frame)
-  body:SetPoint("TOPLEFT", 14, -84)
-  body:SetPoint("BOTTOMRIGHT", -14, 40)
-  body:SetFontObject(GameFontHighlight)
-  body:SetJustifyH("LEFT")
-  body:SetFading(false)
-  body:SetMaxLines(600)
-  body:SetInsertMode("BOTTOM")
-  body:SetHyperlinksEnabled(true)
-  body:EnableMouseWheel(true)
-  body:SetScript("OnMouseWheel", function(self, d)
-    if d > 0 then self:ScrollUp(); self:ScrollUp() else self:ScrollDown(); self:ScrollDown() end
+  -- testo: una riga = un pulsante (tooltip dell'oggetto col mouse, shift-clic per linkarlo in chat)
+  local scroll = CreateFrame("ScrollFrame", nil, frame)
+  scroll:SetPoint("TOPLEFT", 14, -84)
+  scroll:SetPoint("BOTTOMRIGHT", -14, 40)
+  scroll:EnableMouseWheel(true)
+  frame.child = CreateFrame("Frame", nil, scroll)
+  frame.child:SetSize(460, 10)
+  scroll:SetScrollChild(frame.child)
+  scroll:SetScript("OnMouseWheel", function(self, d)
+    local max = math.max(0, frame.child:GetHeight() - self:GetHeight())
+    self:SetVerticalScroll(math.min(max, math.max(0, self:GetVerticalScroll() - d * 40)))
   end)
-  body:SetScript("OnHyperlinkEnter", function(self, link)
-    GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
-    pcall(GameTooltip.SetHyperlink, GameTooltip, link)
-    GameTooltip:Show()
-  end)
-  body:SetScript("OnHyperlinkLeave", function() GameTooltip:Hide() end)
-  body:SetScript("OnHyperlinkClick", function(self, link, text, button)
-    if SetItemRef then pcall(SetItemRef, link, text, button, self) end
-  end)
+  frame.scroll = scroll
+  frame.lines = {}
 
   frame.scanBtn = button(frame, "Aggiorna prezzi", 130, function()
     if not scan.open then msg("apri prima la casa d'aste."); return end
