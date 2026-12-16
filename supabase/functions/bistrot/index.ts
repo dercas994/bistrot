@@ -332,9 +332,9 @@ const CLASS_BY_ID: Record<number, string> = { 1: "warrior", 2: "paladin", 3: "hu
 const guildCache = new Map<string, { at: number; data: unknown }>();
 
 function defaultSetIndex(sets: any[]) {
-  const i = sets.findIndex((s) => /pre.?raid/i.test(s.name) && !/low|budget|effort/i.test(s.name));
+  const i = sets.findIndex((s) => /pre.?(raid|bis)/i.test(s.name) && !/low|budget|effort/i.test(s.name));
   if (i >= 0) return i;
-  const j = sets.findIndex((s) => /pre.?raid/i.test(s.name));
+  const j = sets.findIndex((s) => /pre.?(raid|bis)/i.test(s.name));
   return j >= 0 ? j : 0;
 }
 

@@ -627,9 +627,9 @@ function guessGuide(char) {
 }
 
 function defaultSet(sets) {
-  const i = sets.findIndex((s) => /pre.?raid/i.test(s.name) && !/low|budget|effort/i.test(s.name));
+  const i = sets.findIndex((s) => /pre.?(raid|bis)/i.test(s.name) && !/low|budget|effort/i.test(s.name));
   if (i >= 0) return i;
-  const j = sets.findIndex((s) => /pre.?raid/i.test(s.name));
+  const j = sets.findIndex((s) => /pre.?(raid|bis)/i.test(s.name));
   return j >= 0 ? j : 0;
 }
 

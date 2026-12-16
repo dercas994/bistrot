@@ -223,7 +223,7 @@ export function parseSets(md) {
 }
 
 // Se la guida ha solo le classifiche per slot, costruisce un set con i "BiS".
-export function setFromRankings(rankings) {
+export function setFromRankings(rankings, name = "BiS per slot") {
   const rows = [];
   for (const g of rankings) {
     const bis = g.items.filter((x) => /^bis/i.test(x.rank));
@@ -234,30 +234,59 @@ export function setFromRankings(rankings) {
       entity: x.entity, alts: x.entity.t === "item" ? [x.entity.id] : [], sources: x.sources,
     }));
   }
-  return rows.length >= 5 ? { name: "BiS per slot", rows, synthetic: true } : null;
+  return rows.length >= 5 ? { name, rows, synthetic: true } : null;
 }
 
-// Tabelle "Rank / Item / Source" sotto ogni titolo [h3 toc="Head"] ecc.
+const SLOT_WORD = /head|helm|neck|amulet|shoulder|back|cloak|chest|robe|wrist|bracer|hand|glove|waist|belt|leg|feet|boot|ring|finger|trinket|weapon|main.?hand|off.?hand|shield|held in|two.?hand|^1h|^2h|ranged|wand|relic|idol|libram|totem|staff|bow|gun|crossbow|thrown/i;
+
+// Titolo (h3/h4, o il toc) più vicino prima della posizione.
+function slotHeadingBefore(md, pos) {
+  const hs = [...md.slice(0, pos).matchAll(/\[(h[2-4])([^\]]*)\]([\s\S]*?)\[\/\1\]/gi)];
+  const h = hs[hs.length - 1];
+  if (!h) return "";
+  const toc = attr(h[2], "toc");
+  return cleanText(toc && toc !== "false" ? toc : h[3]);
+}
+
+// Tabelle "Rank / Item / Source", una per slot, anche dentro schede diverse
+// ("Phase 1 BiS", "pre-BiS"...): ogni classifica ricorda la sua scheda.
 export function parseRankings(md) {
   const out = [];
-  const heads = [...md.matchAll(/\[h3[^\]]*toc="([^"]+)"[^\]]*\]/g)];
-  heads.forEach((h, i) => {
-    const end = i + 1 < heads.length ? heads[i + 1].index : md.length;
-    const section = md.slice(h.index, end);
+  for (const table of findBlocks(md, "table")) {
+    const rows = parseTableRows(table.inner);
+    if (!rows.length) continue;
+    const head = rows[0].map((c) => cleanText(c).toLowerCase());
+    if (head[0] === "slot") continue; // è una tabella-set, non una classifica
+    const stack = tabStackAt(md, table.start);
+    if (stack.some((n) => /enchant|gem|consumable|rune/i.test(n))) continue;
+    const group = slotHeadingBefore(md, table.start);
+    if (!group || !SLOT_WORD.test(group)) continue;
+    const tab = stack.filter((n) => n && !/^gear$/i.test(n)).pop() || "";
     const items = [];
-    for (const table of findBlocks(section, "table")) {
-      for (const c of parseTableRows(table.inner)) {
-        if (c.length < 3) continue;
-        const rank = cleanText(c[0]);
-        if (/^rank$/i.test(rank)) continue;
-        const entity = entityOf(c[1]);
-        if (!entity) continue;
-        items.push({ rank, entity, sources: parseSource(c[2]) });
-      }
+    for (const c of rows) {
+      if (c.length < 3) continue;
+      const rank = cleanText(c[0]);
+      if (/^rank$/i.test(rank)) continue;
+      const entity = entityOf(c[1]);
+      if (!entity) continue;
+      items.push({ rank, entity, sources: parseSource(c[2]) });
     }
-    if (items.length) out.push({ group: h[1], items });
-  });
+    if (!items.length) continue;
+    const prev = out.find((g) => g.group === group && g.tab === tab);
+    if (prev) prev.items.push(...items); else out.push({ group, tab, items });
+  }
   return out;
+}
+
+// Un set "BiS" per ogni scheda che ha classifiche per slot.
+export function setsFromRankings(rankings) {
+  const tabs = [...new Set(rankings.map((g) => g.tab || ""))];
+  const sets = [];
+  for (const t of tabs) {
+    const s = setFromRankings(rankings.filter((g) => (g.tab || "") === t), t || "BiS per slot");
+    if (s) sets.push(s);
+  }
+  return sets;
 }
 
 export function parseGuide(html) {
@@ -267,8 +296,7 @@ export function parseGuide(html) {
   const updated = (html.match(/class="date-tip"[^>]*>\s*([\d/]+)/) || [])[1] || null;
   const rankings = parseRankings(md);
   const sets = parseSets(md);
-  const synth = setFromRankings(rankings);
-  if (synth && !sets.length) sets.push(synth);
+  if (!sets.length) sets.push(...setsFromRankings(rankings));
   // Tiene solo le entità citate, per alleggerire la risposta.
   const used = {};
   const mark = (t, id) => { (used[t] ||= new Set()).add(String(id)); };
