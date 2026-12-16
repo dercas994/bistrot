@@ -599,7 +599,7 @@ Deno.serve(async (req) => {
         ? await sql`select id from bistrot.spells where id = any(${ids}) and updated_at > now() - interval '14 days'`
         : kind === "quest"
         ? await sql`select id from bistrot.quests where id = any(${ids}) and updated_at > now() - interval '14 days' and data->>'name' not ilike '%javascript is disabled%' and data->>'name' <> ''`
-        : await sql`select id from bistrot.items where id = any(${ids}) and updated_at > now() - interval '14 days' and data->>'name' not ilike '%javascript is disabled%'`;
+        : await sql`select id from bistrot.items where id = any(${ids}) and updated_at > now() - interval '14 days' and data->>'name' not ilike '%javascript is disabled%' and data ? 'crafted'`;
       const ok = new Set(fresh.map((r) => r.id));
       return json(ids.filter((i) => !ok.has(i)));
     }
