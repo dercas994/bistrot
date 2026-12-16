@@ -125,8 +125,10 @@ function consumablesOf(c: any) {
 function familiesOf(all: any[]) {
   const fam: number[][] = [];
   for (const c of all) for (const sct of c?.sections || []) for (const b of sct.blocks || []) for (const r of b.table?.rows || []) for (const cell of r) {
+    // solo le celle che dicono esplicitamente "uno a scelta" valgono per tutte le guide
+    const txt = (cell || []).filter((t: any) => t.t === "text").map((t: any) => t.v).join(" ");
     const ids = itemIdsOf(cell);
-    if (ids.length >= 2) fam.push(ids);
+    if (ids.length >= 2 && /pick|cheapest|any of|one of|whichever/i.test(txt)) fam.push(ids);
   }
   return fam;
 }
