@@ -300,9 +300,18 @@ local function craftRows()
   return out
 end
 
-local function queueScan()
+local function queueScan(what)
   scan.queue = {}
   local seen = {}
+  if what == "cons" then
+    local spec = currentSpec()
+    for _, c in ipairs(spec and spec.consumables or {}) do
+      local n = 0
+      for _, id in ipairs(c.ids) do n = n + itemCount(id) end
+      if n == 0 then for _, id in ipairs(c.ids) do if not seen[id] then seen[id] = true; table.insert(scan.queue, id) end end end
+    end
+    return #scan.queue
+  end
   for _, row in ipairs(craftRows()) do
     if not seen[row.id] then seen[row.id] = true; table.insert(scan.queue, row.id) end
     for _, m in ipairs(row.craft) do
@@ -713,24 +722,52 @@ local function fillCons(spec)
   frame.sideTitle:SetText("Consumabili")
   frame.sideIcon:SetTexture("Interface\\Icons\\INV_Potion_41")
   local cons = spec.consumables or {}
-  local have, items = 0, {}
+  local have, items, groups, gorder = 0, {}, {}, {}
+  local total, priced, unknown = 0, 0, 0
   for _, c in ipairs(cons) do
-    local n = 0
-    for _, id in ipairs(c.ids) do n = n + itemCount(id) end
-    if n > 0 then have = have + 1 end
-    items[#items + 1] = { c = c, n = n }
+    local n, best = 0, nil
+    for _, id in ipairs(c.ids) do
+      n = n + itemCount(id)
+      local p = ahPrice(id)
+      if p and (not best or p < best) then best = p end
+    end
+    if n > 0 then have = have + 1
+    elseif best then total = total + best; priced = priced + 1
+    else unknown = unknown + 1 end
+    local g = c.group ~= "" and c.group or "Consumabili"
+    if not groups[g] then groups[g] = { have = 0, n = 0 }; gorder[#gorder + 1] = g end
+    groups[g].n = groups[g].n + 1
+    if n > 0 then groups[g].have = groups[g].have + 1 end
+    items[#items + 1] = { c = c, n = n, price = best, group = g }
   end
   frame.sideSub:SetText(have .. " su " .. #cons .. " in borsa o in banca")
-  drawList(frame.side, {
-    { h = 46, title = "Per il raid", sub = (#cons - have) .. " da procurare", selected = true },
-  })
+  local side = {}
+  for _, g in ipairs(gorder) do
+    side[#side + 1] = { h = 40, title = g, right = groups[g].have .. "/" .. groups[g].n,
+      rightColor = groups[g].have == groups[g].n and COL.ok or COL.muted }
+  end
+  drawList(frame.side, side)
   frame.detIcon:SetTexture("Interface\\Icons\\INV_Potion_41")
   frame.detTitle:SetText("Consumabili per il raid")
-  frame.detInfo:SetText(#cons == 0 and "La guida di questa specializzazione non ha una lista di consumabili." or "Conta borse e banca (la banca dopo averla aperta una volta)")
-  local rows = {}
+  local info = {}
+  if #cons == 0 then info[1] = "La guida di questa specializzazione non ha una lista di consumabili."
+  else
+    info[#info + 1] = (#cons - have) .. " da procurare"
+    if priced > 0 then info[#info + 1] = "in asta circa " .. money(total) .. (unknown > 0 and (" (+" .. unknown .. " senza prezzo)") or "") end
+    if priced == 0 and #cons > have then info[#info + 1] = scan.open and "premi \"Aggiorna prezzi\"" or "apri la casa d'aste per i prezzi" end
+  end
+  frame.detInfo:SetText(table.concat(info, "   |   "))
+  local rows, group = {}, nil
   for _, x in ipairs(items) do
-    rows[#rows + 1] = { item = x.c.ids[1], icon = x.c.ids[1], title = nameOf(x.c.ids[1]),
-      sub = #x.c.ids > 1 and ("oppure " .. (#x.c.ids - 1) .. (#x.c.ids > 2 and " alternative" or " alternativa")) or (x.c.group ~= "" and x.c.group or nil),
+    if x.group ~= group then group = x.group; rows[#rows + 1] = { h = 36, head = true, title = group } end
+    local sub = {}
+    if #x.c.ids > 1 then sub[#sub + 1] = "uno a scelta tra " .. #x.c.ids end
+    if x.c.eff and x.c.eff ~= "" then sub[#sub + 1] = x.c.eff end
+    if x.n == 0 and x.price then sub[#sub + 1] = "in asta " .. money(x.price) end
+    -- se ne hai uno delle alternative, mostra quello
+    local shown = x.c.ids[1]
+    if x.n > 0 then for _, id in ipairs(x.c.ids) do if itemCount(id) > 0 then shown = id; break end end end
+    rows[#rows + 1] = { item = shown, icon = shown, title = nameOf(shown), sub = table.concat(sub, "  ·  "),
       right = x.n > 0 and ("x" .. x.n) or "manca", rightColor = x.n > 0 and COL.ok or COL.no, mark = x.n > 0 and COL.ok or COL.no }
   end
   drawList(frame.main, rows)
@@ -781,7 +818,7 @@ end
 local function doRefresh()
   local spec = currentSpec()
   for k, b in pairs(frame.tabs) do b:setSelected(k == curTab) end
-  frame.scanBtn:SetShown(curTab == "craft")
+  frame.scanBtn:SetShown(curTab == "craft" or curTab == "cons")
   if not spec then
     frame.who:SetText("Nessuna lista per la tua classe nei dati di BiStrot")
     drawList(frame.side, {}); drawList(frame.main, {})
@@ -952,7 +989,7 @@ local function buildFrame()
   local foot = text(frame, 11, COL.muted); foot:SetPoint("BOTTOMLEFT", 18, 12); foot:SetText("dati " .. tostring(DATA.version) .. "  ·  " .. SITE)
   frame.scanBtn = gbutton(frame, "Aggiorna prezzi", 150, 24, function()
     if not scan.open then msg("apri prima la casa d'aste."); return end
-    local n = queueScan()
+    local n = queueScan(curTab)
     if n == 0 then msg("niente da cercare."); return end
     msg("cerco " .. n .. " prezzi in asta...")
     scanNext(); refresh()

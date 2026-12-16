@@ -51,19 +51,50 @@ function reagentsOf(row: any, items: Map<number, any>, spells: Map<number, any>)
   return sp?.reagents?.length ? sp.reagents.map((r: any) => [r.id, r.qty || 1]) : null;
 }
 
-// Voci dei consumabili: la checklist della guida se c'è, altrimenti le righe delle tabelle.
+// Voci dei consumabili.
+// Una lista è una vera checklist solo se ha voci brevi che iniziano con un oggetto; le note
+// (frasi lunghe) e i sotto-elenchi dentro una cella di tabella ("Pick the cheapest: ...") no.
+// Senza checklist si usa la tabella: una riga = una voce, con le alternative raggruppate.
+const itemIdsOf = (toks: any[]) => [...new Set((toks || []).filter((t: any) => t.t === "item").map((t: any) => t.id))];
+const textLen = (toks: any[]) => (toks || []).filter((t: any) => t.t === "text").map((t: any) => t.v).join(" ").replace(/\[\/?(ul|li)\]|\//g, "").trim().length;
+export function isChecklist(block: any, section: any) {
+  const list = block.list || [];
+  if (list.length < 3) return false;
+  const good = list.filter((e: any[]) => itemIdsOf(e).length > 0 && textLen(e) < 60).length;
+  if (good / list.length < 0.7) return false;
+  const ids = new Set(list.flatMap((e: any[]) => itemIdsOf(e)));
+  for (const b of section.blocks || []) {
+    for (const r of b.table?.rows || []) {
+      const rowIds = new Set(r.flatMap((c: any[]) => itemIdsOf(c)));
+      if ([...ids].every((id) => rowIds.has(id))) return false; // è l'elenco dentro una cella
+    }
+  }
+  return true;
+}
+
 function consumablesOf(c: any) {
   const out: any[] = [];
+  const add = (ids: number[], group: string, eff?: string) => {
+    if (!ids.length || out.some((x) => x.ids[0] === ids[0])) return;
+    out.push({ name: c.entities?.item?.[ids[0]]?.name || "", ids, group, eff: eff || undefined });
+  };
   for (const s of (c?.sections || []).filter((x: any) => x.kind === "consumables")) {
-    const lists = (s.blocks || []).filter((b: any) => b.list && b.list.length >= 3);
-    const entries: any[][] = lists.length
-      ? lists.flatMap((b: any) => b.list)
-      : (s.blocks || []).filter((b: any) => b.table).flatMap((b: any) => b.table.rows.map((r: any) => r[0] || []));
-    for (const toks of entries) {
-      const ids = [...new Set((toks || []).filter((t: any) => t.t === "item").map((t: any) => t.id))];
-      if (!ids.length) continue;
-      const name = c.entities?.item?.[ids[0]]?.name || "";
-      if (!out.some((x) => x.ids[0] === ids[0])) out.push({ name, ids, group: s.title || "" });
+    const lists = (s.blocks || []).filter((b: any) => b.list && isChecklist(b, s));
+    if (lists.length) {
+      for (const b of lists) for (const e of b.list) add(itemIdsOf(e), b.heading || s.title || "");
+      continue;
+    }
+    for (const b of (s.blocks || []).filter((x: any) => x.table)) {
+      // colonna con gli oggetti: la prima che ne contiene; il tipo (Flask, Elixirs...) vale anche per le righe sotto
+      let type = "";
+      for (const r of b.table.rows) {
+        const typeText = (r[0] || []).filter((t: any) => t.t === "text").map((t: any) => t.v).join(" ").trim();
+        const ci = r.findIndex((cell: any[]) => itemIdsOf(cell).length > 0);
+        if (ci < 0) continue;
+        if (ci > 0 && typeText) type = typeText;
+        const eff = r.slice(ci + 1).map((cell: any[]) => (cell || []).filter((t: any) => t.t === "text").map((t: any) => t.v).join(" ")).join(" ").trim();
+        add(itemIdsOf(r[ci]), type || s.title || "", eff.slice(0, 80));
+      }
     }
   }
   return out;
