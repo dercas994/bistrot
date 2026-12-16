@@ -1,4 +1,4 @@
-import { instanceOf, RAID_RE, wingMerges } from "./supabase/functions/bistrot/wings.js?v=41";
+import { instanceOf, RAID_RE, wingMerges } from "./supabase/functions/bistrot/wings.js?v=42";
 // BiStrot - logica del sito.
 // Legge il personaggio (Battle.net, tramite la Edge Function) e la lista BiS
 // (Wowhead, già salvata nel database) e costruisce il piano per completarla.
@@ -416,7 +416,8 @@ function renderOverview(set, rows) {
   }).join("");
   const pct = (n) => `${Math.round((n / rows.length) * 100)}%`;
   return `<div class="ov-head">
-      <div><h2>Il tuo set</h2><p class="muted small">Lista: ${esc(set.name)}</p></div>
+      <div><h2>Il tuo set</h2><p class="muted small">Lista: ${esc(set.name)}</p>
+        ${state.promoted && state.promoted.to === set.name ? `<p class="promoted">🎉 Hai completato <b>${esc(state.promoted.from)}</b> (tutti BiS o buone alternative): ti mostro la lista successiva. <button type="button" class="linkish" id="backToPre">Torna a ${esc(state.promoted.from)}</button></p>` : ""}</div>
       <div class="ov-score"><b>${ok}<small>/${rows.length}</small></b><span>pezzi BiS</span></div>
     </div>
     <label class="switch"><input type="checkbox" id="easyToggle"${state.easy ? " checked" : ""}>
@@ -489,6 +490,12 @@ function render() {
         ${okRows.map((r) => pieceRow({ r })).join("")}</details>`
     : "";
 
+  $("#backToPre")?.addEventListener("click", () => {
+    const i = state.bis.sets.findIndex((s) => s.name === state.promoted?.from);
+    if (i < 0) return;
+    $("#set").value = String(i);
+    $("#set").dispatchEvent(new Event("change"));
+  });
   $("#easyToggle")?.addEventListener("change", (e) => {
     state.easy = e.target.checked;
     try { localStorage.setItem("bistrot:easy", state.easy ? "1" : ""); } catch (_) { /* ok */ }
@@ -633,11 +640,38 @@ function defaultSet(sets) {
   return j >= 0 ? j : 0;
 }
 
-async function loadGuide(path, setName) {
+// Lista "successiva" alla pre-raid: la prima che non è pre-raid/budget (Phase 1, Raid BiS, Tier 1...).
+function higherSet(sets, from) {
+  const LOW = /pre.?(raid|bis)|budget|low|effort|realistic|approachable|cheap/i;
+  const cands = sets.map((s, i) => ({ s, i })).filter(({ s, i }) => i !== from && !LOW.test(s.name));
+  return (cands.find(({ s }) => /phase|raid|tier|bis/i.test(s.name)) || cands[0])?.i ?? -1;
+}
+
+// Pre-raid completata (ogni pezzo BiS o già una buona alternativa)? Allora si passa alla lista superiore.
+function autoSet(sets) {
+  const d = defaultSet(sets);
+  state.promoted = null;
+  if (!state.char || state.char.demo || !/pre.?(raid|bis)/i.test(sets[d]?.name || "")) return d;
+  const rows = analyse(effectiveSet(sets[d]), state.char);
+  if (rows.some((r) => r.status !== "ok" && r.status !== "close")) return d;
+  const up = higherSet(sets, d);
+  if (up < 0) return d;
+  state.promoted = { from: sets[d].name, to: sets[up].name };
+  return up;
+}
+
+const setKey = (path) => state.char ? `bistrot:set:${state.char.region}:${state.char.slug}:${path}` : null;
+
+async function loadGuide(path, setName, keep = false) {
   status("Preparo la lista BiS…");
   state.bis = await api({ action: "bis", path });
-  const idx = setName ? state.bis.sets.findIndex((s) => s.name === setName) : -1;
-  renderPickers(path, state.bis.sets[idx >= 0 ? idx : defaultSet(state.bis.sets)].name);
+  // scelta fatta a mano dall'utente (resta finché non la cambia); altrimenti scelta automatica
+  let manual = null;
+  try { manual = setKey(path) && localStorage.getItem(setKey(path)); } catch (_) { /* ok */ }
+  const want = keep ? setName : manual;
+  const idx = want ? state.bis.sets.findIndex((s) => s.name === want) : -1;
+  if (idx >= 0) state.promoted = null;
+  renderPickers(path, state.bis.sets[idx >= 0 ? idx : autoSet(state.bis.sets)].name);
   status("");
   render();
 }
@@ -720,7 +754,12 @@ $("#guide").addEventListener("change", async () => {
   if (!state.char.demo) rememberChar(state.char);
   try { await loadGuide($("#guide").value); } catch (e) { status(esc(e.message), "error"); }
 });
-$("#set").addEventListener("change", render);
+$("#set").addEventListener("change", () => {
+  // scelta manuale: la ricordo per questo personaggio e questa guida
+  try { const k = setKey($("#guide").value); if (k) localStorage.setItem(k, state.bis.sets[+$("#set").value || 0].name); } catch (_) { /* ok */ }
+  state.promoted = null;
+  render();
+});
 
 // Link condivisibile: ?r=eu&c=nome-cognome&g=druid/restoration/bis-gear&s=...
 const q = new URLSearchParams(location.search);
@@ -816,7 +855,7 @@ async function trackUpdate() {
         state.guides = [];
         await showFreshness();
         if (state.char && state.bis) {
-          try { await loadGuide($("#guide").value, state.bis.sets[+$("#set").value || 0].name); } catch (_) { /* ok */ }
+          try { await loadGuide($("#guide").value, state.bis.sets[+$("#set").value || 0].name, true); } catch (_) { /* ok */ }
         }
       }
       return;
@@ -1341,8 +1380,8 @@ function renderGuild() {
       <button type="button" id="guildReload" class="ghost">Aggiorna</button></div>
       <div class="gpeople">${people.map((p) => `<button type="button" class="gp" data-slug="${esc(p.slug)}" style="--cc:${color(p.cls)}">
         <b>${esc(p.name)}</b><span>${esc(cap((p.spec || "").replace(/-/g, " ")))} ${esc(CLASS_IT[p.cls] || "")}</span>
-        <span class="gp-bis">BiS ${p.have}/${p.total}</span></button>`).join("")}</div>
-      <p class="meta">Tocca un nome per aprire il suo menù BiS. Liste: la Pre-Raid della specializzazione di ognuno (dedotta dai talenti).</p></section>
+        <span class="gp-bis">BiS ${p.have}/${p.total}${p.promotedFrom ? ` · ${esc(p.setName)}` : ""}</span></button>`).join("")}</div>
+      <p class="meta">Tocca un nome per aprire il suo menù BiS. Liste: la Pre-Raid della specializzazione di ognuno (dedotta dai talenti); chi l'ha completata passa alla lista successiva (es. Phase 1).</p></section>
     <section class="card"><h2>Istanze da fare insieme</h2>
       <p class="muted small">Prima quelle dove servono pezzi a più persone. <b>(Opzionale)</b> = chi lì può prendere un'alternativa più facile a un suo pezzo difficile (reputazione alta, drop raro o casuale).</p>
       ${shared.length ? `<div class="gzones">${shared.map((z, i) => zoneCard(z, i === 0)).join("")}</div>` : `<p>Nessuna istanza serve a più di una persona in questo momento.</p>`}

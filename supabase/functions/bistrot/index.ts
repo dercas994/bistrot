@@ -465,8 +465,32 @@ async function getGuildPlan(region: string, slug: string) {
     if (!m) continue;
     const gd = m.path ? data[m.path] : null;
     if (!gd?.sets?.length) { people.push({ ...m, items: undefined, setName: null, have: 0, total: 0, missing: 0 }); continue; }
-    const set = gd.sets[defaultSetIndex(gd.sets)];
     const worn = new Set(m.items.map((x: any) => x.id));
+    // Pre-raid completata (ogni slot BiS o un'alternativa delle classifiche)? Si passa alla lista superiore.
+    let set = gd.sets[defaultSetIndex(gd.sets)];
+    let promotedFrom: string | null = null;
+    if (/pre.?(raid|bis)/i.test(set.name)) {
+      const ranked = new Map<string, Set<number>>();
+      for (const g of gd.rankings || []) {
+        const k = slotKeyOf(g.group);
+        if (!k) continue;
+        if (!ranked.has(k)) ranked.set(k, new Set());
+        for (const x of g.items) if (x.entity?.t === "item") ranked.get(k)!.add(x.entity.id);
+      }
+      const wornBySlot = (k: string) => m.items.filter((x: any) => (x.slot || "").replace(/_\d$/, "") === k).map((x: any) => x.id);
+      const done = set.rows.every((r: any) => {
+        const k = slotKeyOf(r.slot);
+        const ids = r.alts?.length ? r.alts : (r.entity?.t === "item" ? [r.entity.id] : []);
+        if (ids.some((id: number) => worn.has(id))) return true;
+        if (k === "OFF_HAND" && m.items.some((x: any) => x.slot === "MAIN_HAND" && x.inv === "TWOHWEAPON")) return true;
+        return !!k && wornBySlot(k).some((id: number) => ranked.get(k)?.has(id));
+      });
+      if (done) {
+        const LOW = /pre.?(raid|bis)|budget|low|effort|realistic|approachable|cheap/i;
+        const up = gd.sets.find((x: any) => x !== set && !LOW.test(x.name) && /phase|raid|tier|bis/i.test(x.name)) || gd.sets.find((x: any) => x !== set && !LOW.test(x.name));
+        if (up) { promotedFrom = set.name; set = up; }
+      }
+    }
     const mainRow = set.rows.find((x: any) => slotKeyOf(x.slot) === "MAIN_HAND" && x.entity?.t === "item");
     const bis2h = !!mainRow && gd.entities?.item?.[mainRow.entity.id]?.inv === 17;
     const twoHand = bis2h || m.items.some((x: any) => x.slot === "MAIN_HAND" && x.inv === "TWOHWEAPON");
@@ -489,7 +513,7 @@ async function getGuildPlan(region: string, slug: string) {
         }
       }
     }
-    people.push({ name: m.name, surname: m.surname, slug: m.slug, cls: m.cls, spec: m.spec, path: m.path, setName: set.name, have, total, missing });
+    people.push({ name: m.name, surname: m.surname, slug: m.slug, cls: m.cls, spec: m.spec, path: m.path, setName: set.name, promotedFrom, have, total, missing });
   }
   // drop di tutta l'istanza (cadono in ogni ala): accorpati all'ala che serve a più persone
   for (const [from, to] of wingMerges(zones, (z: any) => Object.keys(z.members).length * 100 + z.pieces)) {
