@@ -308,7 +308,7 @@ local function queueScan(what)
     for _, c in ipairs(spec and spec.consumables or {}) do
       local n = 0
       for _, id in ipairs(c.ids) do n = n + itemCount(id) end
-      if n == 0 then for _, id in ipairs(c.ids) do if not seen[id] then seen[id] = true; table.insert(scan.queue, id) end end end
+      if n < needFor(c) then for _, id in ipairs(c.ids) do if not seen[id] then seen[id] = true; table.insert(scan.queue, id) end end end
     end
     return #scan.queue
   end
@@ -718,11 +718,44 @@ local function fillGear(spec, set)
   drawList(frame.main, rows)
 end
 
+-- Stima delle quantità per il raid: durata e boss tipici, più i wipe previsti.
+-- Flask 2 ore (resta da morto), elisir 1 ora (si perde morendo), pozioni/rune una per tentativo,
+-- olii e pietre 30 minuti, cibo prima di ogni tentativo.
+local RAIDS = {
+  { name = "Molten Core", bosses = 10, hours = 3 },
+  { name = "Onyxia's Lair", bosses = 1, hours = 0.5 },
+  { name = "Blackwing Lair", bosses = 8, hours = 3 },
+  { name = "Zul'Gurub", bosses = 10, hours = 2.5 },
+  { name = "Ruins of Ahn'Qiraj", bosses = 6, hours = 1.5 },
+  { name = "Raid generico", bosses = 6, hours = 2 },
+}
+local function raidPlan()
+  BiStrotDB.raidPlan = BiStrotDB.raidPlan or { raid = 1, wipes = 3 }
+  local p = BiStrotDB.raidPlan
+  if not RAIDS[p.raid] then p.raid = 1 end
+  return RAIDS[p.raid], p.wipes or 0
+end
+local function needFor(c)
+  local raid, wipes = raidPlan()
+  local h, tries = raid.hours, raid.bosses + wipes
+  local s = ((c.group or "") .. " " .. (c.name or "")):lower()
+  if s:find("flask") then return math.max(1, math.ceil(h / 2)) end
+  if s:find("scroll") then return math.ceil(h * 2) + wipes end
+  if s:find("oil") or s:find("stone") or s:find("poison") then return math.ceil(h * 2) end
+  if s:find("elixir") or s:find("juju") or s:find("assay") or s:find("firewater") or s:find("r%.o%.i%.d") or s:find("cocktail") then return math.ceil(h) + wipes end
+  if s:find("food") or s:find("stew") or s:find("steak") or s:find("fish") or s:find("salmon") or s:find("soup") or s:find("chili") or s:find("dumpling") then return tries end
+  if s:find("drink") or s:find("water") or s:find("biscuit") or s:find("tea") and s:find("sage") then return math.ceil(h * 4) end
+  if s:find("explosive") or s:find("bomb") or s:find("dynamite") or s:find("charge") then return tries * 2 end
+  if s:find("protection") or s:find("slaying") or s:find("invulnerab") or s:find("free action") or s:find("swiftness") or s:find("dummy") then return math.max(1, math.ceil(raid.bosses / 3)) end
+  return tries -- pozioni, rune, gemme, pietre della salute...
+end
+
 local function fillCons(spec)
   frame.sideTitle:SetText("Consumabili")
   frame.sideIcon:SetTexture("Interface\\Icons\\INV_Potion_41")
+  local raid, wipes = raidPlan()
   local cons = spec.consumables or {}
-  local have, items, groups, gorder = 0, {}, {}, {}
+  local have, items = 0, {}
   local total, priced, unknown = 0, 0, 0
   for _, c in ipairs(cons) do
     local n, best = 0, nil
@@ -731,30 +764,28 @@ local function fillCons(spec)
       local p = ahPrice(id)
       if p and (not best or p < best) then best = p end
     end
-    if n > 0 then have = have + 1
-    elseif best then total = total + best; priced = priced + 1
+    local need = needFor(c)
+    local buy = math.max(0, need - n)
+    if buy == 0 then have = have + 1
+    elseif best then total = total + best * buy; priced = priced + 1
     else unknown = unknown + 1 end
-    local g = c.group ~= "" and c.group or "Consumabili"
-    if not groups[g] then groups[g] = { have = 0, n = 0 }; gorder[#gorder + 1] = g end
-    groups[g].n = groups[g].n + 1
-    if n > 0 then groups[g].have = groups[g].have + 1 end
-    items[#items + 1] = { c = c, n = n, price = best, group = g }
+    items[#items + 1] = { c = c, n = n, need = need, buy = buy, price = best, group = c.group ~= "" and c.group or "Consumabili" }
   end
-  frame.sideSub:SetText(have .. " su " .. #cons .. " in borsa o in banca")
+  frame.sideSub:SetText("scegli il raid: " .. have .. "/" .. #cons .. " già coperti")
   local side = {}
-  for _, g in ipairs(gorder) do
-    side[#side + 1] = { h = 40, title = g, right = groups[g].have .. "/" .. groups[g].n,
-      rightColor = groups[g].have == groups[g].n and COL.ok or COL.muted }
+  for i, r in ipairs(RAIDS) do
+    side[#side + 1] = { h = 40, title = r.name, sub = r.bosses .. (r.bosses == 1 and " boss" or " boss") .. "  ·  circa " .. (r.hours == math.floor(r.hours) and r.hours or string.format("%.1f", r.hours)) .. " ore",
+      selected = i == BiStrotDB.raidPlan.raid, onClick = function() BiStrotDB.raidPlan.raid = i; refresh() end }
   end
   drawList(frame.side, side)
   frame.detIcon:SetTexture("Interface\\Icons\\INV_Potion_41")
-  frame.detTitle:SetText("Consumabili per il raid")
+  frame.detTitle:SetText(raid.name .. " - " .. wipes .. " wipe previst" .. (wipes == 1 and "o" or "i"))
   local info = {}
   if #cons == 0 then info[1] = "La guida di questa specializzazione non ha una lista di consumabili."
   else
     if spec.consFrom then info[#info + 1] = "la guida non li elenca: uso la lista " .. title(spec.consFrom:gsub("/", " ")) end
     info[#info + 1] = (#cons - have) .. " da procurare"
-    if priced > 0 then info[#info + 1] = "in asta circa " .. money(total) .. (unknown > 0 and (" (+" .. unknown .. " senza prezzo)") or "") end
+    if priced > 0 then info[#info + 1] = "da comprare circa " .. money(total) .. (unknown > 0 and (" (+" .. unknown .. " senza prezzo)") or "") end
     if priced == 0 and #cons > have then info[#info + 1] = scan.open and "premi \"Aggiorna prezzi\"" or "apri la casa d'aste per i prezzi" end
   end
   frame.detInfo:SetText(table.concat(info, "   |   "))
@@ -764,12 +795,12 @@ local function fillCons(spec)
     local sub = {}
     if #x.c.ids > 1 then sub[#sub + 1] = "uno a scelta tra " .. #x.c.ids end
     if x.c.eff and x.c.eff ~= "" then sub[#sub + 1] = x.c.eff end
-    if x.n == 0 and x.price then sub[#sub + 1] = "in asta " .. money(x.price) end
-    -- se ne hai uno delle alternative, mostra quello
+    if x.buy > 0 and x.price then sub[#sub + 1] = "da comprare " .. x.buy .. " x " .. money(x.price) end
     local shown = x.c.ids[1]
     if x.n > 0 then for _, id in ipairs(x.c.ids) do if itemCount(id) > 0 then shown = id; break end end end
+    local col = x.buy == 0 and COL.ok or (x.n > 0 and COL.mid or COL.no)
     rows[#rows + 1] = { item = shown, icon = shown, title = nameOf(shown), sub = table.concat(sub, "  ·  "),
-      right = x.n > 0 and ("x" .. x.n) or "manca", rightColor = x.n > 0 and COL.ok or COL.no, mark = x.n > 0 and COL.ok or COL.no }
+      right = x.n .. " / " .. x.need, rightColor = col, mark = col }
   end
   drawList(frame.main, rows)
 end
@@ -820,6 +851,7 @@ local function doRefresh()
   local spec = currentSpec()
   for k, b in pairs(frame.tabs) do b:setSelected(k == curTab) end
   frame.scanBtn:SetShown(curTab == "craft" or curTab == "cons")
+  frame.wipePlus:SetShown(curTab == "cons"); frame.wipeMinus:SetShown(curTab == "cons"); frame.wipeLabel:SetShown(curTab == "cons")
   if not spec then
     frame.who:SetText("Nessuna lista per la tua classe nei dati di BiStrot")
     drawList(frame.side, {}); drawList(frame.main, {})
@@ -983,6 +1015,11 @@ local function buildFrame()
   frame.detIcon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
   frame.detTitle = text(box, 22, COL.gold); frame.detTitle:SetPoint("TOPLEFT", dib, "TOPRIGHT", 14, -2); frame.detTitle:SetPoint("RIGHT", -12, 0)
   frame.detInfo = text(box, 12, COL.cream); frame.detInfo:SetPoint("TOPLEFT", frame.detTitle, "BOTTOMLEFT", 0, -6); frame.detInfo:SetPoint("RIGHT", -12, 0)
+  frame.wipePlus = gbutton(box, "+", 26, 24, function() local p = BiStrotDB.raidPlan; p.wipes = math.min(20, (p.wipes or 0) + 1); refresh() end)
+  frame.wipePlus:SetPoint("TOPRIGHT", -10, -10)
+  frame.wipeMinus = gbutton(box, "-", 26, 24, function() local p = BiStrotDB.raidPlan; p.wipes = math.max(0, (p.wipes or 0) - 1); refresh() end)
+  frame.wipeMinus:SetPoint("RIGHT", frame.wipePlus, "LEFT", -4, 0)
+  frame.wipeLabel = text(box, 11, COL.muted); frame.wipeLabel:SetPoint("RIGHT", frame.wipeMinus, "LEFT", -6, 0); frame.wipeLabel:SetText("wipe")
   frame.main = makeList(det)
   frame.main:SetPoint("TOPLEFT", box, "BOTTOMLEFT", 0, -8); frame.main:SetPoint("BOTTOMRIGHT", 0, 0)
 
@@ -1162,18 +1199,6 @@ local function markPlate(unit)
   plate.bistrot:SetShown(needs ~= nil)
 end
 
--- Segno sopra la testa (stella) la prima volta che ci passi sopra col mouse, se sei da solo o capogruppo
-local marked = {}
-local function markMouseover()
-  local guid = UnitGUID("mouseover")
-  local id = npcIdOf(guid)
-  if not id or marked[guid] or not npcNeeds(id) then return end
-  if IsInGroup() and not (UnitIsGroupLeader("player") or UnitIsGroupAssistant("player")) then return end
-  if GetRaidTargetIndex("mouseover") then return end
-  marked[guid] = true
-  SetRaidTarget("mouseover", 1)
-end
-
 -- Venditore aperto: avviso in chat e riquadro dorato sugli oggetti BiS
 local function merchantGlow()
   if not MerchantFrame or not MerchantFrame:IsShown() or not GetMerchantItemID then return end
@@ -1271,7 +1296,6 @@ pcall(ev.RegisterEvent, ev, "START_LOOT_ROLL")
 pcall(ev.RegisterEvent, ev, "MERCHANT_SHOW")
 pcall(ev.RegisterEvent, ev, "MERCHANT_UPDATE")
 pcall(ev.RegisterEvent, ev, "NAME_PLATE_UNIT_ADDED")
-pcall(ev.RegisterEvent, ev, "UPDATE_MOUSEOVER_UNIT")
 pcall(ev.RegisterEvent, ev, "QUEST_DETAIL")
 pcall(ev.RegisterEvent, ev, "GOSSIP_SHOW")
 pcall(ev.RegisterEvent, ev, "COMMODITY_SEARCH_RESULTS_UPDATED")
@@ -1313,8 +1337,6 @@ ev:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
     pcall(merchantGlow)
   elseif event == "NAME_PLATE_UNIT_ADDED" then
     pcall(markPlate, a1)
-  elseif event == "UPDATE_MOUSEOVER_UNIT" then
-    if not (InCombatLockdown and InCombatLockdown()) then pcall(markMouseover) end
   elseif event == "QUEST_DETAIL" or event == "GOSSIP_SHOW" then
     local needs = npcNeeds(npcIdOf(UnitGUID("npc")))
     if needs then
