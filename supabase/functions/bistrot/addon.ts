@@ -137,7 +137,7 @@ function familiesOf(all: any[]) {
     // solo le celle che dicono esplicitamente "uno a scelta" valgono per tutte le guide
     const txt = (cell || []).filter((t: any) => t.t === "text").map((t: any) => t.v).join(" ");
     const ids = itemIdsOf(cell);
-    if (ids.length >= 2 && ALT_RE.test(txt)) fam.push(ids);
+    if (ids.length >= 2 && /cheapest|whichever/i.test(txt)) fam.push(ids);
   }
   return fam;
 }
