@@ -313,7 +313,6 @@ local function queueScan()
 end
 
 local refresh -- definita più sotto (finestra)
-local setLines
 
 local function scanNext()
   if not scan.open or not C_AuctionHouse then scan.busy = nil; return end
@@ -334,258 +333,283 @@ local function savePrice(id, p)
 end
 
 -- ---------------------------------------------------------------- finestra
-local frame, body, tabs, curTab = nil, nil, {}, "cons"
+-- Stile piatto e scuro: barra del titolo, schede con sottolineatura, righe con icona.
+local frame, tabs, curTab = nil, {}, "cons"
+local W, H = 520, 560
+local WHITE = "Interface\\Buttons\\WHITE8x8"
+local C_BG = { 0.055, 0.055, 0.065, 0.96 }
+local C_HEAD = { 0.09, 0.09, 0.105, 1 }
+local C_LINE = { 1, 1, 1, 0.07 }
+local C_GOLD = { 0.88, 0.70, 0.36, 1 }
+local C_OK, C_MID, C_NO = { 0.44, 0.83, 0.44 }, { 0.91, 0.64, 0.24 }, { 0.88, 0.38, 0.38 }
 
-local function line(t, s) t[#t + 1] = s end
+local function fill(tex, c) tex:SetColorTexture(c[1], c[2], c[3], c[4] or 1) end
 
-local function textCons(spec)
-  local t = {}
-  if #(spec.consumables or {}) == 0 then
-    line(t, GREY .. "La guida Wowhead di questa specializzazione non ha una lista di consumabili.|r")
-    return table.concat(t, "\n"), 0
-  end
-  local group, missing = nil, 0
-  for _, c in ipairs(spec.consumables) do
-    if c.group ~= group then group = c.group; line(t, " "); line(t, GOLD .. (group ~= "" and group or "Consumabili") .. "|r") end
-    local n = 0
-    for _, id in ipairs(c.ids) do n = n + itemCount(id) end
-    local name = itemLink(c.ids[1])
-    if n > 0 then
-      line(t, GREEN .. "  " .. OK .. " " .. name .. "|r  x" .. n)
-    else
-      missing = missing + 1
-      line(t, RED .. "  " .. NO .. " " .. name .. "|r")
-    end
-  end
-  line(t, " ")
-  line(t, GREY .. "Conta borse e banca (la banca dopo averla aperta almeno una volta).|r")
-  return table.concat(t, "\n"), missing
+local function itemIcon(id)
+  if C_Item and C_Item.GetItemIconByID then local ok, i = pcall(C_Item.GetItemIconByID, id); if ok and i then return i end end
+  if GetItemIcon then return GetItemIcon(id) end
+  return select(10, GetItemInfo(id)) or 134400
 end
 
-local function textBis(spec)
-  local t = {}
+local function qualityColor(id)
+  local q = select(3, GetItemInfo(id))
+  local c = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
+  if c then return c.r, c.g, c.b end
+  return 0.9, 0.9, 0.9
+end
+
+-- ---- dati delle schede: elenchi di righe
+-- { kind = "head", text } · { kind = "item", id, sub, right, state } · { kind = "note", text, state } · { kind = "bar", value, max, text }
+local function consRows(spec)
+  local rows, missing = {}, 0
+  if #(spec.consumables or {}) == 0 then
+    rows[#rows + 1] = { kind = "note", text = "La guida Wowhead di questa specializzazione non ha una lista di consumabili." }
+    return rows, 0
+  end
+  local have = 0
+  local group
+  local items = {}
+  for _, c in ipairs(spec.consumables) do
+    local n = 0
+    for _, id in ipairs(c.ids) do n = n + itemCount(id) end
+    if n > 0 then have = have + 1 else missing = missing + 1 end
+    items[#items + 1] = { c = c, n = n }
+  end
+  rows[#rows + 1] = { kind = "bar", value = have, max = #items, text = have .. " su " .. #items .. " in borsa o in banca" }
+  for _, x in ipairs(items) do
+    if x.c.group ~= group then group = x.c.group; rows[#rows + 1] = { kind = "head", text = group ~= "" and group or "Consumabili" } end
+    rows[#rows + 1] = { kind = "item", id = x.c.ids[1], sub = #x.c.ids > 1 and ("oppure " .. (#x.c.ids - 1) .. " alternativ" .. (#x.c.ids > 2 and "e" or "a")) or nil,
+      right = x.n > 0 and ("x" .. x.n) or "manca", state = x.n > 0 and "ok" or "no" }
+  end
+  rows[#rows + 1] = { kind = "note", text = "La banca si conta dopo averla aperta almeno una volta." }
+  return rows, missing
+end
+
+local function bisRows(spec)
+  local rows = {}
   local set = currentSet(spec)
-  if not set then return GREY .. "Nessuna lista BiS per questa specializzazione.|r" end
-  local rows = analyse(spec, set)
+  if not set then return { { kind = "note", text = "Nessuna lista BiS per questa specializzazione." } } end
+  local list = analyse(spec, set)
   local ok, total = 0, 0
-  for _, r in ipairs(rows) do if r.status ~= "skip" then total = total + 1; if r.status == "ok" then ok = ok + 1 end end end
-  line(t, GOLD .. "Lista: " .. set.name .. "|r   " .. ok .. "/" .. total .. " pezzi BiS")
-  if promotedFrom then line(t, GREEN .. "Hai completato " .. promotedFrom .. ": ti mostro la lista successiva.|r") end
-  line(t, " ")
-  for _, r in ipairs(rows) do
+  for _, r in ipairs(list) do if r.status ~= "skip" then total = total + 1; if r.status == "ok" then ok = ok + 1 end end end
+  rows[#rows + 1] = { kind = "bar", value = ok, max = total, text = ok .. " su " .. total .. " pezzi BiS" }
+  if promotedFrom then rows[#rows + 1] = { kind = "note", text = "Hai completato " .. promotedFrom .. ": ti mostro la lista successiva.", state = "ok" } end
+  for _, r in ipairs(list) do
     local slot = SLOT_IT[r.row.slot] or r.row.slot
-    if r.status == "ok" then
-      line(t, OK .. " " .. GREEN .. slot .. ":|r " .. itemLink(r.row.id))
-    elseif r.status == "skip" then
-      line(t, GREY .. "- " .. slot .. ": arma a due mani|r")
+    if r.status == "skip" then
+      rows[#rows + 1] = { kind = "note", text = slot .. ": non serve, usi un'arma a due mani" }
+    elseif r.status == "ok" then
+      rows[#rows + 1] = { kind = "item", id = r.row.id, sub = slot, right = "BiS", state = "ok" }
     elseif r.status == "close" then
-      line(t, MID .. " " .. YELLOW .. slot .. ":|r " .. itemLink(r.row.id) .. GREY .. "  (hai|r " .. itemLink(r.current) .. GREY .. ", " .. spec.rank[r.current] .. ")|r")
+      rows[#rows + 1] = { kind = "item", id = r.row.id, sub = slot .. " · hai " .. (GetItemInfo(r.current) or DATA.names[r.current] or "altro") .. " (" .. spec.rank[r.current] .. ")",
+        right = "quasi", state = "mid", alt = r.current }
     else
-      line(t, NO .. " " .. RED .. slot .. ":|r " .. itemLink(r.row.id) .. (r.row.craft and GREY .. "  (da craftare)|r" or ""))
+      rows[#rows + 1] = { kind = "item", id = r.row.id, sub = slot .. (r.row.craft and " · da craftare" or ""), right = "manca", state = "no" }
     end
   end
-  -- incantamenti consigliati dalla guida (pianificatore Wowhead) sui pezzi che indossi
+  -- incantamenti consigliati dalla guida sui pezzi che indossi
   local ench = {}
-  for _, r in ipairs(rows) do
+  for _, r in ipairs(list) do
     if r.row.ench and r.current then
       for _, inv in ipairs(SLOT_INV[r.row.slot] or {}) do
         if GetInventoryItemID("player", inv) == r.current then
           local link = GetInventoryItemLink("player", inv)
           local e = link and link:match("item:%d+:(%d*)")
           local has = e and e ~= "" and e ~= "0"
-          local name = (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(r.row.ench))
-            or (GetSpellInfo and GetSpellInfo(r.row.ench)) or GetItemInfo(r.row.ench) or ("incantamento " .. r.row.ench)
-          ench[#ench + 1] = { slot = SLOT_IT[r.row.slot] or r.row.slot, has = has, name = name }
+          local name = (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(r.row.ench)) or GetSpellInfo(r.row.ench)
+            or GetItemInfo(r.row.ench) or ("incantamento " .. r.row.ench)
+          ench[#ench + 1] = { kind = "item", id = r.current, sub = (SLOT_IT[r.row.slot] or r.row.slot) .. " · " .. (has and "incantato" or ("consigliato: " .. name)),
+            right = has and "ok" or "manca", state = has and "ok" or "no" }
           break
         end
       end
     end
   end
   if #ench > 0 then
-    line(t, " ")
-    line(t, GOLD .. "Incantamenti|r")
-    for _, e in ipairs(ench) do
-      if e.has then line(t, OK .. " " .. GREEN .. e.slot .. ":|r incantato" .. GREY .. "  (la guida usa " .. e.name .. ")|r")
-      else line(t, NO .. " " .. RED .. e.slot .. ": manca|r - consigliato " .. e.name) end
-    end
+    rows[#rows + 1] = { kind = "head", text = "Incantamenti" }
+    for _, e in ipairs(ench) do rows[#rows + 1] = e end
   end
-  line(t, " ")
-  line(t, GREY .. "Dove prenderli, quest e dungeon: " .. SITE .. "|r")
-  return table.concat(t, "\n")
+  rows[#rows + 1] = { kind = "note", text = "Dove prenderli (dungeon, quest, craft): " .. SITE }
+  return rows
 end
 
--- ---------------------------------------------------------------- talenti
-local function myTalents()
-  if not GetNumTalents or not GetTalentInfo then return nil end
-  local trees = {}
-  for tab = 1, 3 do
-    local list = {}
-    local ok, n = pcall(GetNumTalents, tab)
-    if not ok or not n then return nil end
-    for i = 1, n do
-      local name, _, tier, col, rank, maxRank = GetTalentInfo(tab, i)
-      if name then list[#list + 1] = { name = name, tier = tier or 0, col = col or 0, rank = rank or 0, max = maxRank or 0 } end
-    end
-    table.sort(list, function(a, b) if a.tier ~= b.tier then return a.tier < b.tier end return a.col < b.col end)
-    trees[tab] = list
-  end
-  return trees
-end
-
-local function textTalents(spec)
-  local t = {}
-  if not spec.builds or #spec.builds == 0 then
-    line(t, GREY .. "Le build di questa specializzazione non sono ancora nei dati: premi \"Aggiorna i BiS\" sul sito e riscarica l'addon.|r")
-    return table.concat(t, "\n")
-  end
-  local mine = myTalents()
-  if not mine then
-    line(t, GREY .. "Non riesco a leggere i tuoi talenti da qui. Build della guida:|r")
-    for _, b in ipairs(spec.builds) do line(t, "  - " .. b.name) end
-    return table.concat(t, "\n")
-  end
-  -- build più vicina ai tuoi talenti
-  local best, bestDiff
-  for _, b in ipairs(spec.builds) do
-    local diff = 0
-    for tab = 1, 3 do
-      local code = b.trees[tab] or ""
-      for i, tl in ipairs(mine[tab]) do
-        local want = tonumber(code:sub(i, i)) or 0
-        diff = diff + math.abs(want - tl.rank)
-      end
-    end
-    if not bestDiff or diff < bestDiff then best, bestDiff = b, diff end
-  end
-  line(t, GOLD .. "Build più vicina: " .. best.name .. "|r")
-  if bestDiff == 0 then line(t, GREEN .. "Hai esattamente questa build.|r") end
-  local add, rem = {}, {}
-  for tab = 1, 3 do
-    local code = best.trees[tab] or ""
-    for i, tl in ipairs(mine[tab]) do
-      local want = tonumber(code:sub(i, i)) or 0
-      if tl.rank < want then add[#add + 1] = tl.name .. " " .. tl.rank .. "->" .. want end
-      if tl.rank > want then rem[#rem + 1] = tl.name .. " " .. tl.rank .. "->" .. want end
-    end
-  end
-  if #add > 0 then line(t, " "); line(t, GREEN .. "Da aggiungere|r"); for _, x in ipairs(add) do line(t, "  + " .. x) end end
-  if #rem > 0 then line(t, " "); line(t, RED .. "Da togliere|r"); for _, x in ipairs(rem) do line(t, "  - " .. x) end end
-  if #spec.builds > 1 then
-    line(t, " ")
-    line(t, GREY .. "Altre build della guida:|r")
-    for _, b in ipairs(spec.builds) do if b ~= best then line(t, GREY .. "  - " .. b.name .. "|r") end end
-  end
-  return table.concat(t, "\n")
-end
-
-local function textCraft(spec)
-  local t = {}
-  local rows = craftRows()
-  if #rows == 0 then
-    line(t, GREY .. "Nessun pezzo da craftare che ti manca in questa lista.|r")
-    return table.concat(t, "\n")
-  end
-  if not scan.open then line(t, GREY .. "Apri la casa d'aste e premi \"Aggiorna prezzi\" per leggere i prezzi.|r") end
-  if Auctionator then line(t, GREY .. "Prezzi da Auctionator quando li ha.|r") end
-  for _, row in ipairs(rows) do
-    line(t, " ")
-    line(t, itemLink(row.id) .. "  " .. GREY .. "(" .. (SLOT_IT[row.slot] or row.slot) .. ")|r")
+local function craftRowsUI(spec)
+  local rows = {}
+  local list = craftRows()
+  if #list == 0 then return { { kind = "note", text = "Nessun pezzo da craftare che ti manca in questa lista." } } end
+  if not scan.open then rows[#rows + 1] = { kind = "note", text = "Apri la casa d'aste e premi \"Aggiorna prezzi\"." } end
+  for _, row in ipairs(list) do
     local total, known = 0, true
+    local mats = {}
     for _, m in ipairs(row.craft) do
       local id, qty = m[1], m[2]
       local have = itemCount(id)
       local p = ahPrice(id)
       local need = math.max(0, qty - have)
-      if need > 0 then
-        if p then total = total + p * need else known = false end
-      end
-      local col = have >= qty and GREEN or RED
-      line(t, "   " .. col .. have .. "/" .. qty .. "|r  " .. itemLink(id) .. (p and GREY .. "  " .. money(p) .. " cad.|r" or ""))
+      if need > 0 then if p then total = total + p * need else known = false end end
+      mats[#mats + 1] = { kind = "item", id = id, small = true, sub = p and (money(p) .. " cad.") or nil,
+        right = have .. "/" .. qty, state = have >= qty and "ok" or "no" }
     end
     local finished = ahPrice(row.id)
-    local cost = total > 0 and money(total) or (known and "0" or "?")
-    line(t, "   Materiali da comprare: " .. cost .. (known and "" or GREY .. " (alcuni prezzi mancano)|r"))
-    if finished then
-      line(t, "   Pezzo finito in asta: " .. money(finished))
-      if known then
-        line(t, "   " .. (total < finished and GREEN .. "-> conviene craftarlo|r" or YELLOW .. "-> conviene comprarlo finito|r"))
-      end
-    end
+    local verdict = ""
+    if finished and known then verdict = total < finished and " · conviene craftarlo" or " · conviene comprarlo finito" end
+    rows[#rows + 1] = { kind = "item", id = row.id,
+      sub = "materiali da comprare: " .. (total > 0 and money(total) or (known and "nessuno" or "?")) .. (finished and (" · in asta " .. money(finished)) or "") .. verdict,
+      right = SLOT_IT[row.slot] or "", state = "head" }
+    for _, m in ipairs(mats) do rows[#rows + 1] = m end
   end
-  return table.concat(t, "\n")
+  return rows
 end
 
-local function lineButton(i)
-  local b = frame.lines[i]
-  if b then return b end
-  b = CreateFrame("Button", nil, frame.child)
-  b:SetFrameLevel((frame.child:GetFrameLevel() or 1) + 1)
-  b.fs = b:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  b.fs:SetPoint("TOPLEFT")
-  b.fs:SetWidth(450)
-  b.fs:SetJustifyH("LEFT")
-  if b.fs.SetWordWrap then b.fs:SetWordWrap(true) end
-  b:SetScript("OnEnter", function(self)
-    if not self.link then return end
+-- ---- disegno delle righe
+local function newRow(i)
+  local r = CreateFrame("Button", nil, frame.child)
+  r:SetHeight(36)
+  r.bg = r:CreateTexture(nil, "BACKGROUND")
+  r.bg:SetAllPoints()
+  r.hl = r:CreateTexture(nil, "HIGHLIGHT")
+  r.hl:SetAllPoints()
+  fill(r.hl, { 1, 1, 1, 0.05 })
+  r.mark = r:CreateTexture(nil, "ARTWORK")
+  r.mark:SetPoint("TOPLEFT", 0, -4)
+  r.mark:SetPoint("BOTTOMLEFT", 0, 4)
+  r.mark:SetWidth(3)
+  r.icon = r:CreateTexture(nil, "ARTWORK")
+  r.icon:SetSize(26, 26)
+  r.icon:SetPoint("LEFT", 10, 0)
+  r.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+  r.title = r:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  r.title:SetJustifyH("LEFT")
+  r.sub = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  r.sub:SetJustifyH("LEFT")
+  r.sub:SetTextColor(0.6, 0.6, 0.62)
+  r.right = r:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  r.right:SetPoint("RIGHT", -10, 0)
+  r.right:SetJustifyH("RIGHT")
+  r.barBg = r:CreateTexture(nil, "ARTWORK")
+  r.bar = r:CreateTexture(nil, "OVERLAY")
+  r:SetScript("OnEnter", function(self)
+    if not self.itemId then return end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    pcall(GameTooltip.SetHyperlink, GameTooltip, self.link)
+    pcall(GameTooltip.SetItemByID, GameTooltip, self.itemId)
     GameTooltip:Show()
   end)
-  b:SetScript("OnLeave", function() GameTooltip:Hide() end)
-  b:SetScript("OnClick", function(self)
-    if self.full and IsModifiedClick and IsModifiedClick("CHATLINK") and ChatEdit_InsertLink then ChatEdit_InsertLink(self.full) end
+  r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  r:SetScript("OnClick", function(self)
+    if self.itemId and IsModifiedClick and IsModifiedClick("CHATLINK") and ChatEdit_InsertLink then
+      local link = select(2, GetItemInfo(self.itemId))
+      if link then ChatEdit_InsertLink(link) end
+    end
   end)
-  frame.lines[i] = b
-  return b
+  frame.rows[i] = r
+  return r
 end
 
-setLines = function(text)
-  local y, i = 0, 0
-  for l in (text .. "\n"):gmatch("(.-)\n") do
-    i = i + 1
-    local b = lineButton(i)
-    b.fs:SetText(l ~= "" and l or " ")
-    b.full = l:match("(|c%x+|Hitem:.-|h.-|h|r)")
-    b.link = l:match("|H(item:[^|]+)|h")
-    local h = math.max(14, (b.fs:GetStringHeight() or 14) + 3)
-    b:SetSize(450, h)
-    b:ClearAllPoints()
-    b:SetPoint("TOPLEFT", frame.child, "TOPLEFT", 0, -y)
-    b:Show()
+local STATE = { ok = C_OK, mid = C_MID, no = C_NO }
+
+local function drawRows(list)
+  local y = 0
+  local width = frame.child:GetWidth()
+  for i, d in ipairs(list) do
+    local r = frame.rows[i] or newRow(i)
+    r.itemId = nil
+    r:ClearAllPoints()
+    r:SetPoint("TOPLEFT", frame.child, "TOPLEFT", 0, -y)
+    r:SetWidth(width)
+    r.icon:Hide(); r.mark:Hide(); r.barBg:Hide(); r.bar:Hide(); r.right:SetText(""); r.sub:SetText(""); r.title:SetText("")
+    r.title:ClearAllPoints(); r.sub:ClearAllPoints()
+    fill(r.bg, { 0, 0, 0, 0 })
+    r.hl:SetShown(d.kind == "item")
+    local h
+    if d.kind == "head" then
+      h = 30
+      r.title:SetFontObject("GameFontNormal")
+      r.title:SetPoint("BOTTOMLEFT", 4, 6)
+      r.title:SetText(d.text)
+      r.title:SetTextColor(C_GOLD[1], C_GOLD[2], C_GOLD[3])
+    elseif d.kind == "bar" then
+      h = 36
+      r.title:SetFontObject("GameFontHighlight")
+      r.title:SetPoint("TOPLEFT", 4, -4)
+      r.title:SetText(d.text)
+      r.title:SetTextColor(0.92, 0.92, 0.92)
+      r.barBg:ClearAllPoints(); r.barBg:SetPoint("BOTTOMLEFT", 4, 6); r.barBg:SetPoint("BOTTOMRIGHT", -4, 6); r.barBg:SetHeight(6)
+      fill(r.barBg, { 1, 1, 1, 0.08 }); r.barBg:Show()
+      local frac = d.max > 0 and d.value / d.max or 0
+      r.bar:ClearAllPoints(); r.bar:SetPoint("TOPLEFT", r.barBg, "TOPLEFT"); r.bar:SetPoint("BOTTOMLEFT", r.barBg, "BOTTOMLEFT")
+      r.bar:SetWidth(math.max(1, (width - 8) * frac))
+      fill(r.bar, frac >= 1 and C_OK or C_GOLD); r.bar:Show()
+    elseif d.kind == "note" then
+      r.title:SetFontObject("GameFontHighlightSmall")
+      r.title:SetPoint("TOPLEFT", 6, -6)
+      r.title:SetWidth(width - 12)
+      r.title:SetText(d.text)
+      local c = d.state and STATE[d.state]
+      if c then r.title:SetTextColor(c[1], c[2], c[3]) else r.title:SetTextColor(0.55, 0.55, 0.58) end
+      h = math.max(20, (r.title:GetStringHeight() or 12) + 12)
+    else -- item
+      h = d.small and 28 or 40
+      if not d.small and i % 2 == 0 then fill(r.bg, { 1, 1, 1, 0.025 }) end
+      if d.state == "head" then fill(r.bg, { 1, 1, 1, 0.05 }) end
+      local c = STATE[d.state]
+      if c then r.mark:SetColorTexture(c[1], c[2], c[3], 1); r.mark:Show() end
+      r.icon:SetSize(d.small and 18 or 26, d.small and 18 or 26)
+      r.icon:ClearAllPoints(); r.icon:SetPoint("LEFT", d.small and 28 or 10, 0)
+      r.icon:SetTexture(itemIcon(d.id)); r.icon:Show()
+      r.itemId = d.id
+      r.title:SetFontObject(d.small and "GameFontHighlightSmall" or "GameFontHighlight")
+      r.title:SetWidth(width - 150)
+      r.title:SetText(GetItemInfo(d.id) or (DATA.names and DATA.names[d.id]) or ("oggetto " .. d.id))
+      r.title:SetTextColor(qualityColor(d.id))
+      if d.sub then
+        r.title:SetPoint("TOPLEFT", r.icon, "TOPRIGHT", 8, d.small and 1 or 0)
+        r.sub:SetPoint("TOPLEFT", r.title, "BOTTOMLEFT", 0, -2)
+        r.sub:SetWidth(width - 150)
+        r.sub:SetText(d.sub)
+      else
+        r.title:SetPoint("LEFT", r.icon, "RIGHT", 8, 0)
+      end
+      r.right:SetText(d.right or "")
+      if c and d.state ~= "head" then r.right:SetTextColor(c[1], c[2], c[3]) else r.right:SetTextColor(0.6, 0.6, 0.62) end
+    end
+    r:SetHeight(h)
+    r:Show()
     y = y + h
   end
-  for k = i + 1, #frame.lines do frame.lines[k]:Hide() end
+  for k = #list + 1, #frame.rows do frame.rows[k]:Hide() end
   frame.child:SetHeight(math.max(10, y))
   frame.scroll:SetVerticalScroll(0)
 end
 
 local function doRefresh()
-  local spec, list = currentSpec()
+  local spec = currentSpec()
   if not spec then
-    frame.head:SetText("Nessuna lista per la tua classe nei dati di BiStrot.")
-    setLines("")
+    frame.sub:SetText("")
+    drawRows({ { kind = "note", text = "Nessuna lista per la tua classe nei dati di BiStrot." } })
     return
   end
   local set = currentSet(spec)
-  frame.head:SetText(GOLD .. (CLASS_IT[spec.class] or spec.class) .. " " .. title(spec.spec) .. (spec.variant and (" (" .. spec.variant .. ")") or "") ..
-    "|r · " .. (set and set.name or "-"))
-  local text
-  if curTab == "cons" then text = textCons(spec)
-  elseif curTab == "bis" then text = textBis(spec)
-  elseif curTab == "tal" then text = textTalents(spec)
-  else text = textCraft(spec) end
-  setLines(text)
+  frame.specBtn.text:SetText("Spec: " .. title(spec.spec) .. (spec.variant and (" " .. spec.variant) or ""))
+  frame.setBtn.text:SetText("Lista: " .. (set and set.name or "-"))
+  frame.sub:SetText((CLASS_IT[spec.class] or spec.class) .. " " .. title(spec.spec))
+  local rows
+  if curTab == "cons" then rows = consRows(spec)
+  elseif curTab == "bis" then rows = bisRows(spec)
+  else rows = craftRowsUI(spec) end
+  drawRows(rows)
   frame.scanBtn:SetShown(curTab == "craft")
-  frame.scanBtn:SetEnabled(scan.open and C_AuctionHouse ~= nil and not scan.busy)
-  for k, b in pairs(tabs) do b:SetAlpha(k == curTab and 1 or 0.6) end
+  for k, b in pairs(tabs) do
+    local on = k == curTab
+    b.line:SetShown(on)
+    if on then b.text:SetTextColor(C_GOLD[1], C_GOLD[2], C_GOLD[3]) else b.text:SetTextColor(0.65, 0.65, 0.68) end
+  end
 end
 
 refresh = function()
   if not frame or not frame:IsShown() then return end
   local ok, err = pcall(doRefresh)
   if not ok then
-    frame.head:SetText(RED .. "Errore|r - mandalo a chi ha fatto l'addon:")
-    pcall(setLines, tostring(err))
+    pcall(drawRows, { { kind = "note", text = "Errore: " .. tostring(err), state = "no" } })
     msg("|cffe06060errore:|r " .. tostring(err))
   end
 end
@@ -610,80 +634,118 @@ local function cycleSet(dir)
   refresh()
 end
 
-local function button(parent, text, w, onClick)
-  local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
-  b:SetSize(w, 22)
-  b:SetText(text)
+-- pulsante piatto: sfondo leggero, testo, hover più chiaro
+local function flatButton(parent, text, w, h, onClick)
+  local b = CreateFrame("Button", nil, parent)
+  b:SetSize(w, h)
+  b.bg = b:CreateTexture(nil, "BACKGROUND")
+  b.bg:SetAllPoints()
+  fill(b.bg, { 1, 1, 1, 0.06 })
+  b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  b.text:SetPoint("CENTER")
+  b.text:SetText(text)
+  b:SetScript("OnEnter", function(self) fill(self.bg, { 1, 1, 1, 0.12 }) end)
+  b:SetScript("OnLeave", function(self) fill(self.bg, { 1, 1, 1, 0.06 }) end)
+  b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   b:SetScript("OnClick", onClick)
   return b
 end
 
 local function buildFrame()
-  frame = CreateFrame("Frame", "BiStrotFrame", UIParent, "BasicFrameTemplateWithInset")
-  frame:SetSize(500, 540)
+  frame = CreateFrame("Frame", "BiStrotFrame", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+  frame:SetSize(W, H)
   frame:SetPoint("CENTER")
+  frame:SetFrameStrata("HIGH")
   frame:SetMovable(true)
   frame:EnableMouse(true)
-  frame:RegisterForDrag("LeftButton")
-  frame:SetScript("OnDragStart", frame.StartMoving)
-  frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
   frame:SetClampedToScreen(true)
   table.insert(UISpecialFrames, "BiStrotFrame")
-  frame.title = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  frame.title:SetPoint("TOP", 0, -6)
-  frame.title:SetText("BiStrot")
-
-  frame.head = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  frame.head:SetPoint("TOPLEFT", 14, -32)
-  frame.head:SetPoint("RIGHT", -14, 0)
-  frame.head:SetJustifyH("LEFT")
-
-  local x = 12
-  for _, def in ipairs({ { "cons", "Consumabili", 92 }, { "bis", "BiS", 44 }, { "tal", "Talenti", 64 }, { "craft", "Craft/asta", 78 } }) do
-    local k = def[1]
-    local b = button(frame, def[2], def[3], function() curTab = k; refresh() end)
-    b:SetPoint("TOPLEFT", x, -52)
-    tabs[k] = b
-    x = x + def[3] + 4
+  if frame.SetBackdrop then
+    frame:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 })
+    frame:SetBackdropColor(C_BG[1], C_BG[2], C_BG[3], C_BG[4])
+    frame:SetBackdropBorderColor(0, 0, 0, 1)
+  else
+    local bg = frame:CreateTexture(nil, "BACKGROUND"); bg:SetAllPoints(); fill(bg, C_BG)
   end
-  local sp = button(frame, "Spec >", 66, function() cycleSpec(1) end)
-  sp:SetPoint("TOPRIGHT", -12, -52)
-  local ls = button(frame, "Lista >", 66, function() cycleSet(1) end)
-  ls:SetPoint("RIGHT", sp, "LEFT", -4, 0)
 
-  -- testo: una riga = un pulsante (tooltip dell'oggetto col mouse, shift-clic per linkarlo in chat)
+  -- barra del titolo (trascinabile)
+  local head = CreateFrame("Frame", nil, frame)
+  head:SetPoint("TOPLEFT", 1, -1); head:SetPoint("TOPRIGHT", -1, -1); head:SetHeight(38)
+  local hbg = head:CreateTexture(nil, "BACKGROUND"); hbg:SetAllPoints(); fill(hbg, C_HEAD)
+  head:EnableMouse(true)
+  head:RegisterForDrag("LeftButton")
+  head:SetScript("OnDragStart", function() frame:StartMoving() end)
+  head:SetScript("OnDragStop", function() frame:StopMovingOrSizing() end)
+  local logo = head:CreateTexture(nil, "ARTWORK")
+  logo:SetSize(22, 22); logo:SetPoint("LEFT", 10, 0); logo:SetTexture("Interface\\Icons\\INV_Misc_Food_15"); logo:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+  local t = head:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+  t:SetPoint("LEFT", logo, "RIGHT", 8, 0); t:SetText("BiStrot"); t:SetTextColor(C_GOLD[1], C_GOLD[2], C_GOLD[3])
+  frame.sub = head:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  frame.sub:SetPoint("LEFT", t, "RIGHT", 10, -1); frame.sub:SetTextColor(0.6, 0.6, 0.62)
+  local close = CreateFrame("Button", nil, head)
+  close:SetSize(28, 28); close:SetPoint("RIGHT", -6, 0)
+  close.text = close:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+  close.text:SetPoint("CENTER"); close.text:SetText("x"); close.text:SetTextColor(0.6, 0.6, 0.62)
+  close:SetScript("OnEnter", function(self) self.text:SetTextColor(1, 0.4, 0.4) end)
+  close:SetScript("OnLeave", function(self) self.text:SetTextColor(0.6, 0.6, 0.62) end)
+  close:SetScript("OnClick", function() frame:Hide() end)
+
+  -- schede
+  local x = 12
+  for _, def in ipairs({ { "cons", "Consumabili" }, { "bis", "BiS" }, { "craft", "Craft e asta" } }) do
+    local k = def[1]
+    local b = CreateFrame("Button", nil, frame)
+    b.text = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    b.text:SetPoint("CENTER", 0, 1); b.text:SetText(def[2])
+    local w = (b.text:GetStringWidth() or 60) + 22
+    b:SetSize(w, 32); b:SetPoint("TOPLEFT", x, -42)
+    b.line = b:CreateTexture(nil, "OVERLAY")
+    b.line:SetPoint("BOTTOMLEFT", 6, 0); b.line:SetPoint("BOTTOMRIGHT", -6, 0); b.line:SetHeight(2)
+    fill(b.line, C_GOLD)
+    b:SetScript("OnClick", function() curTab = k; refresh() end)
+    tabs[k] = b
+    x = x + w + 2
+  end
+  local sep = frame:CreateTexture(nil, "ARTWORK")
+  sep:SetPoint("TOPLEFT", 1, -74); sep:SetPoint("TOPRIGHT", -1, -74); sep:SetHeight(1); fill(sep, C_LINE)
+
+  -- selettori (clic: avanti, clic destro: indietro)
+  frame.specBtn = flatButton(frame, "Spec", 150, 24, function(_, btn) cycleSpec(btn == "RightButton" and -1 or 1) end)
+  frame.specBtn:SetPoint("TOPLEFT", 12, -84)
+  frame.setBtn = flatButton(frame, "Lista", 330, 24, function(_, btn) cycleSet(btn == "RightButton" and -1 or 1) end)
+  frame.setBtn:SetPoint("LEFT", frame.specBtn, "RIGHT", 6, 0)
+  frame.setBtn:SetPoint("RIGHT", frame, "RIGHT", -12, 0)
+
+  -- contenuto con scorrimento (rotella)
   local scroll = CreateFrame("ScrollFrame", nil, frame)
-  scroll:SetPoint("TOPLEFT", 14, -84)
-  scroll:SetPoint("BOTTOMRIGHT", -14, 40)
+  scroll:SetPoint("TOPLEFT", 12, -116)
+  scroll:SetPoint("BOTTOMRIGHT", -12, 40)
   scroll:EnableMouseWheel(true)
   frame.child = CreateFrame("Frame", nil, scroll)
-  frame.child:SetSize(460, 10)
+  frame.child:SetSize(W - 24, 10)
   scroll:SetScrollChild(frame.child)
   scroll:SetScript("OnMouseWheel", function(self, d)
     local max = math.max(0, frame.child:GetHeight() - self:GetHeight())
-    self:SetVerticalScroll(math.min(max, math.max(0, self:GetVerticalScroll() - d * 40)))
+    self:SetVerticalScroll(math.min(max, math.max(0, self:GetVerticalScroll() - d * 48)))
   end)
   frame.scroll = scroll
-  frame.lines = {}
-  -- sopra lo sfondo del riquadro interno (Inset) del template, che altrimenti copre il testo
-  local inset = type(frame.Inset) == "table" and frame.Inset or nil
-  local base = (inset and inset:GetFrameLevel()) or frame:GetFrameLevel() or 1
-  scroll:SetFrameLevel(base + 5)
-  frame.child:SetFrameLevel(base + 6)
+  frame.rows = {}
 
-  frame.scanBtn = button(frame, "Aggiorna prezzi", 130, function()
+  -- piè di pagina
+  local fsep = frame:CreateTexture(nil, "ARTWORK")
+  fsep:SetPoint("BOTTOMLEFT", 1, 34); fsep:SetPoint("BOTTOMRIGHT", -1, 34); fsep:SetHeight(1); fill(fsep, C_LINE)
+  frame.scanBtn = flatButton(frame, "Aggiorna prezzi", 130, 22, function()
     if not scan.open then msg("apri prima la casa d'aste."); return end
-    if Auctionator then msg("uso anche i prezzi di Auctionator.") end
     local n = queueScan()
     if n == 0 then msg("niente da cercare."); return end
     msg("cerco " .. n .. " prezzi in asta...")
     scanNext()
     refresh()
   end)
-  frame.scanBtn:SetPoint("BOTTOMLEFT", 12, 10)
+  frame.scanBtn:SetPoint("BOTTOMLEFT", 12, 7)
   frame.ver = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-  frame.ver:SetPoint("BOTTOMRIGHT", -14, 14)
-  frame.ver:SetText("dati " .. tostring(DATA.version))
+  frame.ver:SetPoint("BOTTOMRIGHT", -12, 12)
+  frame.ver:SetText("dati " .. tostring(DATA.version) .. " · " .. SITE)
   frame:SetScript("OnShow", refresh)
   frame:Hide()
 end
@@ -753,9 +815,8 @@ function BiStrot_Slash(arg)
     if not frame then buildFrame() end
     local n, first = 0, nil
     if not frame:IsShown() then frame:Show() end
-    for _, b in ipairs(frame.lines or {}) do if b:IsShown() then n = n + 1; first = first or b.fs:GetText() end end
-    msg(("debug: righe %d, prima riga: %s, livelli finestra %d / testo %d / inset %s, area %dx%d"):format(n, tostring(first), frame:GetFrameLevel() or 0,
-      frame.scroll:GetFrameLevel() or 0, type(frame.Inset) == "table" and frame.Inset:GetFrameLevel() or "-", frame.scroll:GetWidth() or 0, frame.scroll:GetHeight() or 0))
+    for _, b in ipairs(frame.rows or {}) do if b:IsShown() then n = n + 1; first = first or b.title:GetText() end end
+    msg(("debug: righe %d, prima riga: %s, area %dx%d"):format(n, tostring(first), frame.scroll:GetWidth() or 0, frame.scroll:GetHeight() or 0))
     return
   end
   if arg == "icona" then
@@ -765,8 +826,7 @@ function BiStrot_Slash(arg)
     return
   end
   toggle()
-  if arg == "talenti" then arg = "tal" end
-  if arg == "bis" or arg == "craft" or arg == "cons" or arg == "tal" then curTab = arg; refresh() end
+  if arg == "bis" or arg == "craft" or arg == "cons" then curTab = arg; refresh() end
 end
 
 -- ---------------------------------------------------------------- tooltip
@@ -974,7 +1034,7 @@ ev:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
       C_Timer.After(5, function()
         local spec = currentSpec()
         if not spec then return end
-        local _, missing = textCons(spec)
+        local _, missing = consRows(spec)
         if missing > 0 then msg("ti mancano " .. missing .. " consumabili consigliati. /bistrot per la lista.") end
       end)
     end

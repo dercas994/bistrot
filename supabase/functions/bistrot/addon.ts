@@ -142,7 +142,7 @@ export async function buildAddonData(sql: any) {
     if (c) newest = Math.max(newest, new Date(c.updated_at).getTime());
     const consumables = c ? consumablesOf(c.data) : [];
     for (const x of consumables) if (x.name && !names[x.ids[0]]) names[x.ids[0]] = x.name;
-    specs.push({ path: g.path, class: g.class, spec: g.spec, variant: g.variant || undefined, sets, rank, consumables, npcs, builds });
+    specs.push({ path: g.path, class: g.class, spec: g.spec, variant: g.variant || undefined, sets, rank, consumables, npcs });
   }
   const d = new Date(newest || Date.now());
   const pad = (n: number) => String(n).padStart(2, "0");
