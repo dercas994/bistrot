@@ -1,4 +1,4 @@
-import { instanceOf, RAID_RE, wingMerges } from "./supabase/functions/bistrot/wings.js?v=37";
+import { instanceOf, RAID_RE, wingMerges } from "./supabase/functions/bistrot/wings.js?v=38";
 // BiStrot - logica del sito.
 // Legge il personaggio (Battle.net, tramite la Edge Function) e la lista BiS
 // (Wowhead, già salvata nel database) e costruisce il piano per completarla.
@@ -152,10 +152,17 @@ function rankOf(itemId) {
 }
 
 // ---------------- analisi ----------------
+// La riga "Mano principale" del set è un'arma a due mani (inv 17)? Allora la mano secondaria non serve.
+function bisIsTwoHand(set) {
+  const main = set.rows.find((r) => slotKey(r.slot) === "MAIN_HAND" && r.entity?.t === "item");
+  return !!main && ent("item", main.entity.id).inv === 17;
+}
+
 function analyse(set, char) {
   const eq = equippedBySlot(char);
   const used = new Set();
-  const out = set.rows.map((row) => {
+  const bis2h = bisIsTwoHand(set);
+  const out = set.rows.filter((row) => !(bis2h && slotKey(row.slot) === "OFF_HAND")).map((row) => {
     const key = slotKey(row.slot);
     const worn = key ? (eq[key] || []) : [];
     const ids = row.alts?.length ? row.alts : (row.entity.t === "item" ? [row.entity.id] : []);
@@ -293,7 +300,7 @@ function pieceRow(p, extra = "") {
   const rep = repBlock(r.row);
   if (rep) extra = rep + extra;
   if (r.status !== "ok") { const hb = hardBlock(r.row); if (hb) extra = hb + extra; }
-  if (r.key === "MAIN_HAND" && r.current[0]?.inv === "TWOHWEAPON" && state.bis.sets.length) {
+  if (r.key === "MAIN_HAND" && r.current[0]?.inv === "TWOHWEAPON" && state.bis.sets.length && ent("item", r.row.entity?.id).inv !== 17) {
     extra = `<div><span class="muted">Usi un'arma a due mani: per passare a questa ti serve anche la mano secondaria della lista.</span></div>` + extra;
   }
   return `<div class="piece" id="piece-${r.idx}">

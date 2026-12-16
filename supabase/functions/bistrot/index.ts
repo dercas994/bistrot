@@ -439,7 +439,9 @@ async function getGuildPlan(region: string, slug: string) {
     if (!gd?.sets?.length) { people.push({ ...m, items: undefined, setName: null, have: 0, total: 0, missing: 0 }); continue; }
     const set = gd.sets[defaultSetIndex(gd.sets)];
     const worn = new Set(m.items.map((x: any) => x.id));
-    const twoHand = m.items.some((x: any) => x.slot === "MAIN_HAND" && x.inv === "TWOHWEAPON");
+    const mainRow = set.rows.find((x: any) => slotKeyOf(x.slot) === "MAIN_HAND" && x.entity?.t === "item");
+    const bis2h = !!mainRow && gd.entities?.item?.[mainRow.entity.id]?.inv === 17;
+    const twoHand = bis2h || m.items.some((x: any) => x.slot === "MAIN_HAND" && x.inv === "TWOHWEAPON");
     let have = 0, missing = 0, total = 0;
     for (const r of set.rows) {
       if (twoHand && /off.?hand|offhand|shield|held in/i.test(r.slot)) continue;
