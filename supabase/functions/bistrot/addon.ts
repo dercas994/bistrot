@@ -35,6 +35,11 @@ function lua(v: any, ind = ""): string {
 }
 
 const PRE = /pre.?(raid|bis)/i;
+const CONS_FALLBACK: Record<string, string> = {
+  "rogue/assassination/bis-gear": "rogue/combat/bis-gear", "rogue/subtlety/bis-gear": "rogue/combat/bis-gear",
+  "priest/discipline/bis-gear": "druid/restoration/bis-gear", "priest/holy/bis-gear": "druid/restoration/bis-gear",
+  "shaman/elemental/bis-gear": "druid/balance/bis-gear",
+};
 
 // Materiali di un pezzo da craftare: dai token della fonte, o dalla ricetta letta su Wowhead.
 function reagentsOf(row: any, items: Map<number, any>, spells: Map<number, any>) {
@@ -72,11 +77,27 @@ export function isChecklist(block: any, section: any) {
   return true;
 }
 
+// "Flasks[br](raid)" → "Flasks", "Elixirs / Juju" → "Elixirs"
+const cleanGroup = (g: string) => String(g || "").replace(/\[br\][\s\S]*$/i, "").replace(/\[[^\]]*\]/g, "").split(/\s\/\s|\(/)[0].replace(/:$/, "").trim().slice(0, 28);
+// gradi della stessa pozione/elisir (Minor, Lesser, ..., Major): una sola voce, il grado più alto per primo
+const RANKS = ["supreme", "major", "superior", "greater", "mighty", "", "lesser", "minor"];
+const rankOf = (n: string) => { const w = RANKS.findIndex((r) => r && new RegExp(`\\b${r}\\b`, "i").test(n)); return w < 0 ? RANKS.indexOf("") : w; };
+const baseName = (n: string) => n.toLowerCase().replace(/\b(supreme|major|superior|greater|mighty|lesser|minor)\b/g, "").replace(/\s+/g, " ").trim();
+
 function consumablesOf(c: any) {
   const out: any[] = [];
+  const nameOf = (id: number) => c.entities?.item?.[id]?.name || "";
   const add = (ids: number[], group: string, eff?: string) => {
-    if (!ids.length || out.some((x) => x.ids[0] === ids[0])) return;
-    out.push({ name: c.entities?.item?.[ids[0]]?.name || "", ids, group, eff: eff || undefined });
+    if (!ids.length || out.some((x) => x.ids.includes(ids[0]))) return;
+    group = cleanGroup(group);
+    const base = baseName(nameOf(ids[0]));
+    const same = base && out.find((x) => x.group === group && baseName(nameOf(x.ids[0])) === base);
+    if (same) {
+      same.ids = [...new Set([...same.ids, ...ids])].sort((a, b) => rankOf(nameOf(a)) - rankOf(nameOf(b)));
+      same.name = nameOf(same.ids[0]);
+      return;
+    }
+    out.push({ name: nameOf(ids[0]), ids, group, eff: eff || undefined });
   };
   for (const s of (c?.sections || []).filter((x: any) => x.kind === "consumables")) {
     const lists = (s.blocks || []).filter((b: any) => b.list && isChecklist(b, s));
@@ -243,9 +264,15 @@ export async function buildAddonData(sql: any) {
     }
     const c = cons.get(g.path);
     if (c) newest = Math.max(newest, new Date(c.updated_at).getTime());
-    const consumables = c ? consumablesOf(c.data) : [];
+    let consumables = c ? consumablesOf(c.data) : [];
+    // guide Wowhead con soli incantamenti: lista della specializzazione più simile
+    let consFrom: string | undefined;
+    if (!consumables.length && CONS_FALLBACK[g.path]) {
+      const f = cons.get(CONS_FALLBACK[g.path]);
+      if (f) { consumables = consumablesOf(f.data); consFrom = CONS_FALLBACK[g.path].replace(/\/bis-gear.*$/, ""); }
+    }
     for (const x of consumables) if (x.name && !names[x.ids[0]]) names[x.ids[0]] = x.name;
-    specs.push({ path: g.path, class: g.class, spec: g.spec, variant: g.variant || undefined, sets, rank, consumables, npcs });
+    specs.push({ path: g.path, class: g.class, spec: g.spec, variant: g.variant || undefined, sets, rank, consumables, consFrom, npcs });
   }
   const d = new Date(newest || Date.now());
   const pad = (n: number) => String(n).padStart(2, "0");

@@ -752,6 +752,7 @@ local function fillCons(spec)
   local info = {}
   if #cons == 0 then info[1] = "La guida di questa specializzazione non ha una lista di consumabili."
   else
+    if spec.consFrom then info[#info + 1] = "la guida non li elenca: uso la lista " .. title(spec.consFrom:gsub("/", " ")) end
     info[#info + 1] = (#cons - have) .. " da procurare"
     if priced > 0 then info[#info + 1] = "in asta circa " .. money(total) .. (unknown > 0 and (" (+" .. unknown .. " senza prezzo)") or "") end
     if priced == 0 and #cons > have then info[#info + 1] = scan.open and "premi \"Aggiorna prezzi\"" or "apri la casa d'aste per i prezzi" end
