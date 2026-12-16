@@ -433,7 +433,8 @@ local function gbutton(parent, label, w, h, onClick)
 end
 
 local function itemIcon(id)
-  if C_Item and C_Item.GetItemIconByID then local ok, i = pcall(C_Item.GetItemIconByID, id); if ok and i then return i end end
+  requestItem(id)
+  if C_Item and C_Item.GetItemIconByID then local ok, i = pcall(C_Item.GetItemIconByID, id); if ok and i and i ~= 134400 then return i end end
   if GetItemIcon then return GetItemIcon(id) end
   return select(10, GetItemInfo(id)) or 134400
 end
@@ -443,7 +444,18 @@ local function qualityColor(id)
   if c then return c.r, c.g, c.b end
   return COL.cream[1], COL.cream[2], COL.cream[3]
 end
-local function nameOf(id) return GetItemInfo(id) or (DATA.names and DATA.names[id]) or ("oggetto " .. id) end
+-- chiede al gioco i dati degli oggetti non ancora in memoria (icona e nome arrivano poco dopo)
+local requested = {}
+local function requestItem(id)
+  if not id or requested[id] then return end
+  requested[id] = true
+  if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+end
+local function nameOf(id)
+  local n = GetItemInfo(id)
+  if not n then requestItem(id) end
+  return n or (DATA.names and DATA.names[id]) or ("oggetto " .. id)
+end
 
 -- ---------------------------------------------------------------- dati delle schede
 local KIND_ORDER = { zone = 1, quest = 2, craft = 3, vendor = 4, rep = 5, drop = 6, other = 7 }
