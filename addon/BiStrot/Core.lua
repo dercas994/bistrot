@@ -10,6 +10,20 @@ BiStrotDB = BiStrotDB or {}
 
 local function msg(text) print("|cffe0b25bBiStrot|r: " .. text) end
 
+-- funzioni che nelle versioni moderne sono passate dentro C_Item / C_Spell
+-- comando registrato subito: se qualcosa più sotto va storto, /bistrot lo dice invece di tacere
+local loadError
+SLASH_BISTROT1 = "/bistrot"
+SLASH_BISTROT2 = "/bis"
+SlashCmdList.BISTROT = function(arg)
+  if BiStrot_Slash then return BiStrot_Slash(arg) end
+  msg("|cffe06060l'addon non si è caricato del tutto|r" .. (loadError and (": " .. loadError) or ".") .. " Mandami questo messaggio (o l'errore di BugSack).")
+end
+
+local GetItemInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo or function() return nil end
+local GetSpellInfo = GetSpellInfo or (C_Spell and C_Spell.GetSpellName) or function() return nil end
+local GetMerchantItemID = GetMerchantItemID or (C_MerchantFrame and C_MerchantFrame.GetItemInfo and function(i) local t = C_MerchantFrame.GetItemInfo(i); return t and t.itemID end)
+
 -- ---------------------------------------------------------------- dati di base
 local TREES = {
   druid = { "balance", "feral", "restoration" }, hunter = { "beast-mastery", "marksmanship", "survival" },
@@ -623,8 +637,11 @@ local function buildFrame()
 end
 
 local function toggle()
-  if not frame then buildFrame() end
-  if frame:IsShown() then frame:Hide() else frame:Show() end
+  local ok, err = pcall(function()
+    if not frame then buildFrame() end
+    if frame:IsShown() then frame:Hide() else frame:Show() end
+  end)
+  if not ok then msg("|cffe06060errore nell'aprire la finestra:|r " .. tostring(err)) end
 end
 
 -- usata anche dal menu addon della minimappa (AddonCompartment nel .toc)
@@ -677,9 +694,7 @@ local function minimapButton()
   b:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
 end
 
-SLASH_BISTROT1 = "/bistrot"
-SLASH_BISTROT2 = "/bis"
-SlashCmdList.BISTROT = function(arg)
+function BiStrot_Slash(arg)
   arg = (arg or ""):lower()
   if arg == "versione" or arg == "version" then msg("versione dei dati " .. tostring(DATA.version)); return end
   if arg == "icona" then
@@ -861,27 +876,30 @@ end
 
 -- ---------------------------------------------------------------- eventi
 local ev = CreateFrame("Frame")
-ev:RegisterEvent("PLAYER_LOGIN")
-ev:RegisterEvent("PLAYER_ENTERING_WORLD")
-ev:RegisterEvent("CHAT_MSG_ADDON")
-ev:RegisterEvent("AUCTION_HOUSE_SHOW")
-ev:RegisterEvent("AUCTION_HOUSE_CLOSED")
-ev:RegisterEvent("BAG_UPDATE_DELAYED")
-ev:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
-ev:RegisterEvent("GET_ITEM_INFO_RECEIVED")
-ev:RegisterEvent("START_LOOT_ROLL")
-ev:RegisterEvent("MERCHANT_SHOW")
-ev:RegisterEvent("MERCHANT_UPDATE")
-ev:RegisterEvent("NAME_PLATE_UNIT_ADDED")
-ev:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
-ev:RegisterEvent("QUEST_DETAIL")
-ev:RegisterEvent("GOSSIP_SHOW")
+pcall(ev.RegisterEvent, ev, "PLAYER_LOGIN")
+pcall(ev.RegisterEvent, ev, "PLAYER_ENTERING_WORLD")
+pcall(ev.RegisterEvent, ev, "CHAT_MSG_ADDON")
+pcall(ev.RegisterEvent, ev, "AUCTION_HOUSE_SHOW")
+pcall(ev.RegisterEvent, ev, "AUCTION_HOUSE_CLOSED")
+pcall(ev.RegisterEvent, ev, "BAG_UPDATE_DELAYED")
+pcall(ev.RegisterEvent, ev, "PLAYER_EQUIPMENT_CHANGED")
+pcall(ev.RegisterEvent, ev, "GET_ITEM_INFO_RECEIVED")
+pcall(ev.RegisterEvent, ev, "START_LOOT_ROLL")
+pcall(ev.RegisterEvent, ev, "MERCHANT_SHOW")
+pcall(ev.RegisterEvent, ev, "MERCHANT_UPDATE")
+pcall(ev.RegisterEvent, ev, "NAME_PLATE_UNIT_ADDED")
+pcall(ev.RegisterEvent, ev, "UPDATE_MOUSEOVER_UNIT")
+pcall(ev.RegisterEvent, ev, "QUEST_DETAIL")
+pcall(ev.RegisterEvent, ev, "GOSSIP_SHOW")
 pcall(ev.RegisterEvent, ev, "COMMODITY_SEARCH_RESULTS_UPDATED")
 pcall(ev.RegisterEvent, ev, "ITEM_SEARCH_RESULTS_UPDATED")
 
 ev:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
   if event == "PLAYER_LOGIN" then
-    pcall(minimapButton)
+    local okIcon, errIcon = pcall(minimapButton)
+    if not okIcon then msg("icona della minimappa non disponibile: " .. tostring(errIcon)) end
+    msg("pronto (dati " .. tostring(DATA.version) .. "). Scrivi /bistrot oppure clicca l'icona sulla minimappa.")
+    if not BiStrotData then msg("|cffe06060Data.lua non caricato|r: riscarica lo zip dal sito.") end
     if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then C_ChatInfo.RegisterAddonMessagePrefix(PREFIX) end
     C_Timer.After(15, announce)
     if (DATA.version or 0) > 0 then
