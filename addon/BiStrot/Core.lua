@@ -201,6 +201,59 @@ local function currentSet(spec)
   return set, d
 end
 
+
+-- ---------------------------------------------------------------- stato di un oggetto per me
+local function wornAnywhere(id)
+  for inv = 1, 19 do if GetInventoryItemID("player", inv) == id then return true end end
+  return false
+end
+
+-- "BiS" (nella lista attuale), "BiS (altra lista)", il rango delle classifiche, oppure nil
+local function myStatus(id)
+  local spec = currentSpec()
+  if not spec or not id then return nil end
+  local set = currentSet(spec)
+  local function inSet(s)
+    for _, r in ipairs(s.rows) do
+      if r.id == id then return r end
+      for _, a in ipairs(r.alts or {}) do if a == id then return r end end
+    end
+  end
+  if set and inSet(set) then return "BiS", true end
+  for _, s in ipairs(spec.sets) do if s ~= set and inSet(s) then return "BiS (" .. s.name .. ")", false end end
+  if spec.rank[id] then return spec.rank[id], false end
+  return nil
+end
+
+-- serve ancora? (nella lista attuale, non indossato, non in borsa/banca)
+local function stillNeeded(id)
+  local st, current = myStatus(id)
+  if not st then return nil end
+  if wornAnywhere(id) or itemCount(id) > 0 then return nil end
+  return st, current
+end
+
+local function npcIdOf(guid)
+  if not guid then return nil end
+  local kind, _, _, _, _, id = strsplit("-", guid)
+  if kind ~= "Creature" and kind ~= "Vehicle" then return nil end
+  return tonumber(id)
+end
+
+-- cosa ti serve da questo PNG: lista di { item, kind ("v" vende, "q" quest), quest }
+local function npcNeeds(npcId)
+  local spec = currentSpec()
+  if not spec or not spec.npcs or not npcId then return nil end
+  local list = spec.npcs[npcId]
+  if not list then return nil end
+  local out = {}
+  for _, e in ipairs(list) do
+    local st = stillNeeded(e.i)
+    if st then out[#out + 1] = { item = e.i, kind = e.k, quest = e.q, status = st } end
+  end
+  return #out > 0 and out or nil
+end
+
 -- ---------------------------------------------------------------- prezzi d'asta
 BiStrotDB.prices = BiStrotDB.prices or {}
 
@@ -312,8 +365,97 @@ local function textBis(spec)
       line(t, RED .. "✗ " .. slot .. ":|r " .. itemLink(r.row.id) .. (r.row.craft and GREY .. "  (da craftare)|r" or ""))
     end
   end
+  -- incantamenti consigliati dalla guida (pianificatore Wowhead) sui pezzi che indossi
+  local ench = {}
+  for _, r in ipairs(rows) do
+    if r.row.ench and r.current then
+      for _, inv in ipairs(SLOT_INV[r.row.slot] or {}) do
+        if GetInventoryItemID("player", inv) == r.current then
+          local link = GetInventoryItemLink("player", inv)
+          local e = link and link:match("item:%d+:(%d*)")
+          local has = e and e ~= "" and e ~= "0"
+          local name = (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(r.row.ench))
+            or (GetSpellInfo and GetSpellInfo(r.row.ench)) or GetItemInfo(r.row.ench) or ("incantamento " .. r.row.ench)
+          ench[#ench + 1] = { slot = SLOT_IT[r.row.slot] or r.row.slot, has = has, name = name }
+          break
+        end
+      end
+    end
+  end
+  if #ench > 0 then
+    line(t, " ")
+    line(t, GOLD .. "Incantamenti|r")
+    for _, e in ipairs(ench) do
+      if e.has then line(t, GREEN .. "✓ " .. e.slot .. ":|r incantato" .. GREY .. "  (la guida usa " .. e.name .. ")|r")
+      else line(t, RED .. "✗ " .. e.slot .. ": manca|r — consigliato " .. e.name) end
+    end
+  end
   line(t, " ")
   line(t, GREY .. "Dove prenderli, quest e dungeon: " .. SITE .. "|r")
+  return table.concat(t, "\n")
+end
+
+-- ---------------------------------------------------------------- talenti
+local function myTalents()
+  if not GetNumTalents or not GetTalentInfo then return nil end
+  local trees = {}
+  for tab = 1, 3 do
+    local list = {}
+    local ok, n = pcall(GetNumTalents, tab)
+    if not ok or not n then return nil end
+    for i = 1, n do
+      local name, _, tier, col, rank, maxRank = GetTalentInfo(tab, i)
+      if name then list[#list + 1] = { name = name, tier = tier or 0, col = col or 0, rank = rank or 0, max = maxRank or 0 } end
+    end
+    table.sort(list, function(a, b) if a.tier ~= b.tier then return a.tier < b.tier end return a.col < b.col end)
+    trees[tab] = list
+  end
+  return trees
+end
+
+local function textTalents(spec)
+  local t = {}
+  if not spec.builds or #spec.builds == 0 then
+    line(t, GREY .. "Le build di questa specializzazione non sono ancora nei dati: premi \"Aggiorna i BiS\" sul sito e riscarica l'addon.|r")
+    return table.concat(t, "\n")
+  end
+  local mine = myTalents()
+  if not mine then
+    line(t, GREY .. "Non riesco a leggere i tuoi talenti da qui. Build della guida:|r")
+    for _, b in ipairs(spec.builds) do line(t, "  • " .. b.name) end
+    return table.concat(t, "\n")
+  end
+  -- build più vicina ai tuoi talenti
+  local best, bestDiff
+  for _, b in ipairs(spec.builds) do
+    local diff = 0
+    for tab = 1, 3 do
+      local code = b.trees[tab] or ""
+      for i, tl in ipairs(mine[tab]) do
+        local want = tonumber(code:sub(i, i)) or 0
+        diff = diff + math.abs(want - tl.rank)
+      end
+    end
+    if not bestDiff or diff < bestDiff then best, bestDiff = b, diff end
+  end
+  line(t, GOLD .. "Build più vicina: " .. best.name .. "|r")
+  if bestDiff == 0 then line(t, GREEN .. "Hai esattamente questa build.|r") end
+  local add, rem = {}, {}
+  for tab = 1, 3 do
+    local code = best.trees[tab] or ""
+    for i, tl in ipairs(mine[tab]) do
+      local want = tonumber(code:sub(i, i)) or 0
+      if tl.rank < want then add[#add + 1] = tl.name .. " " .. tl.rank .. "→" .. want end
+      if tl.rank > want then rem[#rem + 1] = tl.name .. " " .. tl.rank .. "→" .. want end
+    end
+  end
+  if #add > 0 then line(t, " "); line(t, GREEN .. "Da aggiungere|r"); for _, x in ipairs(add) do line(t, "  + " .. x) end end
+  if #rem > 0 then line(t, " "); line(t, RED .. "Da togliere|r"); for _, x in ipairs(rem) do line(t, "  − " .. x) end end
+  if #spec.builds > 1 then
+    line(t, " ")
+    line(t, GREY .. "Altre build della guida:|r")
+    for _, b in ipairs(spec.builds) do if b ~= best then line(t, GREY .. "  • " .. b.name .. "|r") end end
+  end
   return table.concat(t, "\n")
 end
 
@@ -368,6 +510,7 @@ refresh = function()
   local text
   if curTab == "cons" then text = textCons(spec)
   elseif curTab == "bis" then text = textBis(spec)
+  elseif curTab == "tal" then text = textTalents(spec)
   else text = textCraft(spec) end
   body:Clear()
   for l in (text .. "\n"):gmatch("(.-)\n") do body:AddMessage(l ~= "" and l or " ") end
@@ -407,7 +550,7 @@ end
 
 local function buildFrame()
   frame = CreateFrame("Frame", "BiStrotFrame", UIParent, "BasicFrameTemplateWithInset")
-  frame:SetSize(470, 520)
+  frame:SetSize(500, 540)
   frame:SetPoint("CENTER")
   frame:SetMovable(true)
   frame:EnableMouse(true)
@@ -426,7 +569,7 @@ local function buildFrame()
   frame.head:SetJustifyH("LEFT")
 
   local x = 12
-  for _, def in ipairs({ { "cons", "Consumabili", 100 }, { "bis", "BiS", 60 }, { "craft", "Craft e asta", 100 } }) do
+  for _, def in ipairs({ { "cons", "Consumabili", 92 }, { "bis", "BiS", 44 }, { "tal", "Talenti", 64 }, { "craft", "Craft/asta", 78 } }) do
     local k = def[1]
     local b = button(frame, def[2], def[3], function() curTab = k; refresh() end)
     b:SetPoint("TOPLEFT", x, -52)
@@ -490,7 +633,8 @@ SlashCmdList.BISTROT = function(arg)
   arg = (arg or ""):lower()
   if arg == "versione" or arg == "version" then msg("versione dei dati " .. tostring(DATA.version)); return end
   toggle()
-  if arg == "bis" or arg == "craft" or arg == "cons" then curTab = arg; refresh() end
+  if arg == "talenti" then arg = "tal" end
+  if arg == "bis" or arg == "craft" or arg == "cons" or arg == "tal" then curTab = arg; refresh() end
 end
 
 -- ---------------------------------------------------------------- tooltip
@@ -528,6 +672,129 @@ elseif GameTooltip and GameTooltip.HookScript then
   if ItemRefTooltip then ItemRefTooltip:HookScript("OnTooltipSetItem", hook) end
 end
 
+-- PNG utili: riga nel tooltip quando ci passi sopra col mouse
+local function unitTooltip(tt, data)
+  if (InCombatLockdown and InCombatLockdown()) or not data or not data.guid then return end
+  local needs = npcNeeds(npcIdOf(data.guid))
+  if not needs then return end
+  for _, n in ipairs(needs) do
+    if n.kind == "v" then
+      tt:AddLine(GOLD .. "BiStrot:|r vende il tuo " .. n.status .. ": " .. itemLink(n.item), 1, 1, 1, true)
+    else
+      local qn = DATA.quests and DATA.quests[n.quest] or "una quest"
+      tt:AddLine(GOLD .. "BiStrot:|r quest \"" .. qn .. "\" → il tuo " .. n.status .. ": " .. itemLink(n.item), 1, 1, 1, true)
+    end
+  end
+end
+if TooltipDataProcessor and Enum and Enum.TooltipDataType and Enum.TooltipDataType.Unit then
+  TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit, function(tt, data)
+    if tt ~= GameTooltip then return end
+    pcall(unitTooltip, tt, data)
+  end)
+end
+
+-- Targhe dei PNG (bisogna avere le targhe dei PNG amichevoli attive): stella dorata sopra chi ti serve
+local function markPlate(unit)
+  if not C_NamePlate or not C_NamePlate.GetNamePlateForUnit then return end
+  local plate = C_NamePlate.GetNamePlateForUnit(unit)
+  if not plate then return end
+  local needs = npcNeeds(npcIdOf(UnitGUID(unit)))
+  if not plate.bistrot then
+    plate.bistrot = plate:CreateTexture(nil, "OVERLAY")
+    plate.bistrot:SetSize(26, 26)
+    plate.bistrot:SetPoint("BOTTOM", plate, "TOP", 0, 2)
+    plate.bistrot:SetTexture("Interface\\TargetingFrame\\UI-RaidTargetingIcon_1")
+  end
+  plate.bistrot:SetShown(needs ~= nil)
+end
+
+-- Segno sopra la testa (stella) la prima volta che ci passi sopra col mouse, se sei da solo o capogruppo
+local marked = {}
+local function markMouseover()
+  local guid = UnitGUID("mouseover")
+  local id = npcIdOf(guid)
+  if not id or marked[guid] or not npcNeeds(id) then return end
+  if IsInGroup() and not (UnitIsGroupLeader("player") or UnitIsGroupAssistant("player")) then return end
+  if GetRaidTargetIndex("mouseover") then return end
+  marked[guid] = true
+  SetRaidTarget("mouseover", 1)
+end
+
+-- Venditore aperto: avviso in chat e riquadro dorato sugli oggetti BiS
+local function merchantGlow()
+  if not MerchantFrame or not MerchantFrame:IsShown() or not GetMerchantItemID then return end
+  local per = MERCHANT_ITEMS_PER_PAGE or 10
+  local page = MerchantFrame.page or 1
+  for j = 1, per do
+    local btn = _G["MerchantItem" .. j .. "ItemButton"]
+    if btn then
+      local id = GetMerchantItemID((page - 1) * per + j)
+      local st = id and stillNeeded(id)
+      if not btn.bistrot then
+        btn.bistrot = btn:CreateTexture(nil, "OVERLAY")
+        btn.bistrot:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
+        btn.bistrot:SetBlendMode("ADD")
+        btn.bistrot:SetVertexColor(1, 0.82, 0.2)
+        btn.bistrot:SetPoint("CENTER")
+        btn.bistrot:SetSize(btn:GetWidth() * 1.8, btn:GetHeight() * 1.8)
+      end
+      btn.bistrot:SetShown(st ~= nil and MerchantFrame.selectedTab ~= 2)
+    end
+  end
+end
+local function merchantScan()
+  if not GetMerchantNumItems or not GetMerchantItemID then return end
+  for i = 1, GetMerchantNumItems() do
+    local id = GetMerchantItemID(i)
+    local st = id and stillNeeded(id)
+    if st then msg("questo venditore ha il tuo " .. st .. ": " .. itemLink(id)) end
+  end
+  merchantGlow()
+end
+if hooksecurefunc then pcall(hooksecurefunc, "MerchantFrame_UpdateMerchantInfo", function() pcall(merchantGlow) end) end
+
+-- ---------------------------------------------------------------- drop: chi ne ha bisogno
+local rolls = {}
+local function groupChannel()
+  if IsInGroup and IsInGroup(LE_PARTY_CATEGORY_INSTANCE or 2) then return "INSTANCE_CHAT" end
+  if IsInRaid and IsInRaid() then return "RAID" end
+  if IsInGroup and IsInGroup() then return "PARTY" end
+  return nil
+end
+local function rollSummary(id)
+  local r = rolls[id]
+  if not r or r.done then return end
+  r.done = true
+  local parts = {}
+  for who, st in pairs(r.who) do parts[#parts + 1] = who .. ": " .. st end
+  if #parts > 0 then
+    table.sort(parts)
+    msg(itemLink(id) .. " — " .. table.concat(parts, ", "))
+  end
+  C_Timer.After(60, function() rolls[id] = nil end)
+end
+local function noteRoll(id, who, st)
+  rolls[id] = rolls[id] or { who = {} }
+  if st and st ~= "" then rolls[id].who[who] = st end
+  if not rolls[id].timer then
+    rolls[id].timer = true
+    C_Timer.After(2.5, function() rollSummary(id) end)
+  end
+end
+local function onLootRoll(rollID)
+  local link = GetLootRollItemLink and GetLootRollItemLink(rollID)
+  local id = link and tonumber(link:match("item:(%d+)"))
+  if not id then return end
+  local st = myStatus(id)
+  local mine = st and (st == "BiS" and "BiS" or st:find("^BiS") and "BiS altra lista" or "alternativa (" .. st .. ")") or ""
+  if wornAnywhere(id) then mine = "" end
+  noteRoll(id, UnitName("player"), mine)
+  local ch = groupChannel()
+  if ch and C_ChatInfo and C_ChatInfo.SendAddonMessage then
+    pcall(C_ChatInfo.SendAddonMessage, PREFIX, "L:" .. id .. ":" .. mine, ch)
+  end
+end
+
 -- ---------------------------------------------------------------- versione via gilda
 local warned, lastReply = false, 0
 local function announce()
@@ -546,6 +813,13 @@ ev:RegisterEvent("AUCTION_HOUSE_CLOSED")
 ev:RegisterEvent("BAG_UPDATE_DELAYED")
 ev:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
 ev:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+ev:RegisterEvent("START_LOOT_ROLL")
+ev:RegisterEvent("MERCHANT_SHOW")
+ev:RegisterEvent("MERCHANT_UPDATE")
+ev:RegisterEvent("NAME_PLATE_UNIT_ADDED")
+ev:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
+ev:RegisterEvent("QUEST_DETAIL")
+ev:RegisterEvent("GOSSIP_SHOW")
 pcall(ev.RegisterEvent, ev, "COMMODITY_SEARCH_RESULTS_UPDATED")
 pcall(ev.RegisterEvent, ev, "ITEM_SEARCH_RESULTS_UPDATED")
 
@@ -568,8 +842,31 @@ ev:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
         if missing > 0 then msg("ti mancano " .. missing .. " consumabili consigliati. /bistrot per la lista.") end
       end)
     end
+  elseif event == "START_LOOT_ROLL" then
+    pcall(onLootRoll, a1)
+  elseif event == "MERCHANT_SHOW" then
+    C_Timer.After(0.3, function() pcall(merchantScan) end)
+  elseif event == "MERCHANT_UPDATE" then
+    pcall(merchantGlow)
+  elseif event == "NAME_PLATE_UNIT_ADDED" then
+    pcall(markPlate, a1)
+  elseif event == "UPDATE_MOUSEOVER_UNIT" then
+    if not (InCombatLockdown and InCombatLockdown()) then pcall(markMouseover) end
+  elseif event == "QUEST_DETAIL" or event == "GOSSIP_SHOW" then
+    local needs = npcNeeds(npcIdOf(UnitGUID("npc")))
+    if needs then
+      for _, n in ipairs(needs) do
+        if n.kind == "q" then msg("da qui parte \"" .. (DATA.quests and DATA.quests[n.quest] or "la quest") .. "\" per il tuo " .. n.status .. ": " .. itemLink(n.item)) end
+      end
+    end
   elseif event == "CHAT_MSG_ADDON" then
     if a1 ~= PREFIX then return end
+    local lid, lst = (a2 or ""):match("^L:(%d+):(.*)$")
+    if lid then
+      local who = (a4 or ""):gsub("%-.*", "")
+      if who ~= UnitName("player") then noteRoll(tonumber(lid), who, lst) end
+      return
+    end
     local v = tonumber((a2 or ""):match("^V:(%d+)"))
     if not v then return end
     local mine = DATA.version or 0

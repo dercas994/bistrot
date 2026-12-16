@@ -72,7 +72,13 @@ export async function buildAddonData(sql: any) {
   const cons = new Map<string, any>();
   for (const r of await sql`select path, data, updated_at from bistrot.consumables`) cons.set(r.path, r);
   const items = new Map<number, any>();
-  for (const r of await sql`select id, data from bistrot.items where data ? 'crafted' and jsonb_array_length(data->'crafted') > 0`) items.set(r.id, r.data);
+  for (const r of await sql`select id, data from bistrot.items`) items.set(r.id, r.data);
+  const quests = new Map<number, any>();
+  for (const r of await sql`select id, data from bistrot.quests`) quests.set(r.id, r.data);
+  const talents = new Map<string, any>();
+  for (const r of await sql`select path, data from bistrot.talent_builds`) talents.set(r.path, r.data);
+  const questNames: Record<string, string> = {};
+  const npcNames: Record<string, string> = {};
   const spells = new Map<number, any>();
   for (const r of await sql`select id, data from bistrot.spells`) spells.set(r.id, r.data);
 
@@ -90,8 +96,42 @@ export async function buildAddonData(sql: any) {
         nameOf(gd, r.entity.id);
         const mats = reagentsOf(r, items, spells);
         if (mats) for (const [id] of mats) nameOf(gd, id);
-        return { slot: slotKey(r.slot), id: r.entity.id, alts: (r.alts || []).filter((x: number) => x !== r.entity.id), craft: mats || undefined };
+        return { slot: slotKey(r.slot), id: r.entity.id, alts: (r.alts || []).filter((x: number) => x !== r.entity.id), craft: mats || undefined, ench: r.enchant || undefined };
       }),
+    }));
+    // PNG che vendono un BiS o danno la quest che lo ricompensa (per evidenziarli in gioco)
+    const npcs: Record<string, any[]> = {};
+    const addNpc = (npc: number, item: number, k: string, quest?: number) => {
+      if (!npc) return;
+      const l = (npcs[npc] ||= []);
+      if (!l.some((x) => x.i === item)) l.push({ i: item, k, q: quest });
+    };
+    const questStart = (qid: number) => {
+      const qd = quests.get(qid);
+      if (qd?.name) questNames[qid] = qd.name;
+      if (qd?.start?.t === "npc") { npcNames[qd.start.id] = qd.start.name; return qd.start.id; }
+      return 0;
+    };
+    for (const st of gd.sets || []) for (const r of st.rows) {
+      if (r.entity?.t !== "item") continue;
+      const id = r.entity.id;
+      for (const src of r.sources || []) {
+        const toks = src.tokens || [];
+        if (src.kind === "vendor") for (const t of toks) if (t.t === "npc") { addNpc(t.id, id, "v"); npcNames[t.id] = gd.entities?.npc?.[t.id]?.name || npcNames[t.id]; }
+        if (src.kind === "quest") for (const t of toks) if (t.t === "quest") addNpc(questStart(t.id), id, "q", t.id);
+      }
+      const it = items.get(id);
+      for (const v of it?.soldBy || []) { addNpc(v.id, id, "v"); npcNames[v.id] = v.name; }
+      for (const qq of it?.rewardFrom || []) addNpc(questStart(qq.id), id, "q", qq.id);
+      // token/cassa che arriva da una quest
+      const box = (r.sources || []).flatMap((x: any) => x.tokens || []).find((t: any) => t.t === "item");
+      for (const qq of (box && items.get(box.id)?.rewardFrom) || []) addNpc(questStart(qq.id), id, "q", qq.id);
+    }
+    // build dei talenti: cifre per albero, talenti in ordine di riga e colonna
+    const tb = talents.get(g.path);
+    const builds = (tb?.builds || []).filter((b: any) => b.cls === g.class).map((b: any) => ({
+      name: b.name,
+      trees: b.code.replace(/_t\d+.*$/, "").replace(/\/.*$/, "").replace(/^[a-z]+/, "").split("-"),
     }));
     const rank: Record<string, string> = {};
     for (const grp of gd.rankings || []) for (const x of grp.items) {
@@ -102,12 +142,12 @@ export async function buildAddonData(sql: any) {
     if (c) newest = Math.max(newest, new Date(c.updated_at).getTime());
     const consumables = c ? consumablesOf(c.data) : [];
     for (const x of consumables) if (x.name && !names[x.ids[0]]) names[x.ids[0]] = x.name;
-    specs.push({ path: g.path, class: g.class, spec: g.spec, variant: g.variant || undefined, sets, rank, consumables });
+    specs.push({ path: g.path, class: g.class, spec: g.spec, variant: g.variant || undefined, sets, rank, consumables, npcs, builds });
   }
   const d = new Date(newest || Date.now());
   const pad = (n: number) => String(n).padStart(2, "0");
   const version = `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}`;
   const text = `-- BiStrot: dati generati automaticamente da https://dercas994.github.io/bistrot/ (non modificare a mano)\n` +
-    `BiStrotData = ${lua({ version: +version, generated: d.toISOString(), specs, names })}\n`;
+    `BiStrotData = ${lua({ version: +version, generated: d.toISOString(), specs, names, quests: questNames, npcNames })}\n`;
   return { version: +version, text };
 }
