@@ -1,3 +1,4 @@
+import { instanceOf } from "./supabase/functions/bistrot/wings.js?v=35";
 // BiStrot - logica del sito.
 // Legge il personaggio (Battle.net, tramite la Edge Function) e la lista BiS
 // (Wowhead, già salvata nel database) e costruisce il piano per completarla.
@@ -202,8 +203,8 @@ function buildPlan(rows) {
     const kinds = srcs.map((s) => s.kind);
     const all = srcs.flatMap((s) => s.tokens);
     const first = kinds.includes("craft") ? "craft" : (srcs[0]?.kind || "other");
-    const zone = all.find((t) => t.t === "zone");
     const npc = all.find((t) => t.t === "npc");
+    const inst = instanceOf(all, { zone: (id) => ent("zone", id).name, npc: (id) => ent("npc", id).name });
     // Fonte = un altro oggetto (cassa, token): se è la ricompensa di una quest, la tappa è quella quest.
     const boxId = (() => {
       for (const s of srcs) {
@@ -217,8 +218,8 @@ function buildPlan(rows) {
     const rq = box?.rewardFrom?.length ? pickSide(box.rewardFrom) : null;
     if (rq && first !== "craft") {
       add(`quest:${rq.id}`, { type: "quest", quest: rq.id, title: rq.name, box: boxId }, { r });
-    } else if ((first === "drop" || first === "zonedrop") && zone) {
-      add(`zone:${zone.id}`, { type: "zone", zone: zone.id, title: ent("zone", zone.id).name || "Istanza" }, { r, npc: first === "drop" ? npc?.id : null });
+    } else if ((first === "drop" || first === "zonedrop") && inst) {
+      add(`zone:${inst.key}`, { type: "zone", zone: inst.zoneId, title: inst.name }, { r, npc: first === "drop" ? npc?.id : null });
     } else if (kinds.includes("quest") && all.some((t) => t.t === "quest")) {
       const q = all.find((t) => t.t === "quest");
       add(`quest:${q.id}`, { type: "quest", quest: q.id, title: ent("quest", q.id).name || "Quest" }, { r });
@@ -321,7 +322,7 @@ function sourceBlock(r, kinds) {
 }
 
 function stepTitle(a) {
-  if (a.type === "zone") return ent("zone", a.zone).name || a.title;
+  if (a.type === "zone") return a.title;
   if (a.type === "quest") return ent("quest", a.quest).name || a.title;
   if (a.type === "craft") {
     const profs = new Set();
@@ -344,7 +345,7 @@ function renderStep(a, i) {
       if (!byBoss.has(k)) byBoss.set(k, []);
       byBoss.get(k).push(p);
     }
-    body = `<p class="muted small">${entLink("zone", a.zone)} · ${plural(a.pieces.length, "pezzo", "pezzi")} in un'unica visita</p>` +
+    body = `<p class="muted small">${a.zone ? entLink("zone", a.zone) : esc(a.title)} · ${plural(a.pieces.length, "pezzo", "pezzi")} in un'unica visita</p>` +
       [...byBoss.entries()].map(([k, ps]) => `<div class="sub">
         <p class="sub-title">${k === "zona" ? "Drop casuale nell'istanza" : `Boss: ${entLink("npc", +k.slice(4))}`}</p>
         ${ps.map((p) => pieceRow(p)).join("")}</div>`).join("");

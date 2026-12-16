@@ -18,6 +18,7 @@
 // e le invia qui, dove vengono analizzate e salvate nello schema "bistrot".
 
 import postgres from "npm:postgres@3.4.5";
+import { instanceOf } from "./wings.js";
 import { diffGuides, dropItemsOf, isChallenge, parseConsumables, parseGuide, parseItemPage, parseQuest, parseStatPriority, parseTalentGuide, questIdsOf, tokenItemsOf } from "./parser.js";
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { max: 2, prepare: false });
@@ -368,7 +369,7 @@ function easyDropAlt(gd: any, r: any, taken: Set<number>, dropPct: Map<number, n
       if (x.entity?.t !== "item" || taken.has(x.entity.id) || x.entity.id === r.entity?.id) continue;
       if (x.sources?.[0]?.kind !== "drop" || isHardRow(x, dropPct)) continue;
       const toks = x.sources.flatMap((s: any) => s.tokens);
-      if (!toks.some((t: any) => t.t === "zone")) continue;
+      if (!instanceOf(toks, { zone: (id: number) => gd.entities?.zone?.[id]?.name, npc: (id: number) => gd.entities?.npc?.[id]?.name })) continue;
       cand.push(x);
     }
   }
@@ -413,16 +414,17 @@ async function getGuildPlan(region: string, slug: string) {
 
   const dropPct = new Map<number, number>();
   for (const r of await sql`select id, (data->>'dropPct')::float as p from bistrot.items where data ? 'dropPct'`) dropPct.set(r.id, r.p);
-  const zones = new Map<number, any>();
+  const zones = new Map<string, any>();
   const people: any[] = [];
   const addToZone = (gd: any, m: any, row: any, extra: any) => {
     const toks = row.sources.flatMap((x: any) => x.tokens);
-    const zone = toks.find((t: any) => t.t === "zone");
-    if (!zone) return;
+    const inst = instanceOf(toks, { zone: (id: number) => gd.entities?.zone?.[id]?.name, npc: (id: number) => gd.entities?.npc?.[id]?.name });
+    if (!inst) return;
     const npc = toks.find((t: any) => t.t === "npc");
     const e = gd.entities?.item?.[row.entity.id] || {};
-    if (!zones.has(zone.id)) zones.set(zone.id, { id: zone.id, name: gd.entities?.zone?.[zone.id]?.name || "Istanza", pieces: 0, optional: 0, members: {} });
-    const z = zones.get(zone.id);
+    if (!zones.has(inst.key)) zones.set(inst.key, { id: inst.zoneId, name: inst.name, pieces: 0, optional: 0, members: {} });
+    const z = zones.get(inst.key);
+    if (inst.zoneId && !z.id) z.id = inst.zoneId;
     if (extra.optional) z.optional++; else z.pieces++;
     (z.members[m.slug] ||= { name: m.name, cls: m.cls, items: [] }).items.push({
       id: row.entity.id, name: e.name || "", icon: e.icon || null, quality: e.quality ?? null, slot: row.slot,
