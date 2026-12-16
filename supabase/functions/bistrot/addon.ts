@@ -77,6 +77,7 @@ export function isChecklist(block: any, section: any) {
   return true;
 }
 
+const ALT_RE = /pick|cheapest|any of|one of|whichever|either/i;
 // "Flasks[br](raid)" → "Flasks", "Elixirs / Juju" → "Elixirs"
 const cleanGroup = (g: string) => String(g || "").replace(/\[br\][\s\S]*$/i, "").replace(/\[[^\]]*\]/g, "").split(/\s\/\s|\(/)[0].replace(/:$/, "").trim().slice(0, 28);
 // gradi della stessa pozione/elisir (Minor, Lesser, ..., Major): una sola voce, il grado più alto per primo
@@ -114,7 +115,15 @@ function consumablesOf(c: any) {
         if (ci < 0) continue;
         if (ci > 0 && typeText) type = typeText;
         const eff = r.slice(ci + 1).map((cell: any[]) => (cell || []).filter((t: any) => t.t === "text").map((t: any) => t.v).join(" ")).join(" ").trim();
-        add(itemIdsOf(r[ci]), type || s.title || "", eff.slice(0, 80));
+        // alternative solo se la cella lo dice ("pick the cheapest", "one of") o separa con "/" / "or";
+        // altrimenti (un elenco di cose da usare tutte) una voce per oggetto
+        const cell = r[ci];
+        const ids = itemIdsOf(cell);
+        const txt = cell.filter((t: any) => t.t === "text").map((t: any) => t.v).join(" ");
+        const seps = cell.filter((t: any, i: number) => t.t === "text" && i > 0 && cell[i - 1]?.t === "item" && cell[i + 1]?.t === "item").map((t: any) => t.v.trim().toLowerCase());
+        const alt = ids.length > 1 && (ALT_RE.test(txt) || (seps.length > 0 && seps.every((x: string) => x === "/" || x === "or" || x === ",")));
+        if (alt || ids.length <= 1) add(ids, type || s.title || "", eff.slice(0, 80));
+        else for (const id of ids) add([id], type || s.title || "", eff.slice(0, 80));
       }
     }
   }
@@ -128,7 +137,7 @@ function familiesOf(all: any[]) {
     // solo le celle che dicono esplicitamente "uno a scelta" valgono per tutte le guide
     const txt = (cell || []).filter((t: any) => t.t === "text").map((t: any) => t.v).join(" ");
     const ids = itemIdsOf(cell);
-    if (ids.length >= 2 && /pick|cheapest|any of|one of|whichever/i.test(txt)) fam.push(ids);
+    if (ids.length >= 2 && ALT_RE.test(txt)) fam.push(ids);
   }
   return fam;
 }
@@ -136,11 +145,11 @@ function familiesOf(all: any[]) {
 // Unisce le voci che sono alternative tra loro (stessa famiglia) e tutti i cibi in una voce sola.
 function mergeAlternatives(list: any[], fam: number[][]) {
   const out: any[] = [];
-  const famOf = (ids: number[]) => fam.find((f) => ids.some((id) => f.includes(id)));
+  // una famiglia vale solo se contiene il primo oggetto di entrambe le voci (niente fusioni a catena)
+  const sameFam = (a: number, b: number) => fam.some((f) => f.includes(a) && f.includes(b));
   for (const e of list) {
-    const f = famOf(e.ids);
     const food = /^(food|drink|food buff)/i.test(e.group);
-    const into = out.find((x) => (f && x.ids.some((id: number) => f.includes(id))) || (food && /^(food|drink|food buff)/i.test(x.group) && x.group.toLowerCase() === e.group.toLowerCase()));
+    const into = out.find((x) => sameFam(x.ids[0], e.ids[0]) || (food && x.group.toLowerCase() === e.group.toLowerCase()));
     if (into) into.ids = [...new Set([...into.ids, ...e.ids])];
     else out.push({ ...e, ids: [...e.ids] });
   }
