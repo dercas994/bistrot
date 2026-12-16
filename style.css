@@ -427,3 +427,5 @@ tr.e-skip td, tr.e-na td { opacity: .55; }
 .g-note { font-size: .78rem; color: var(--muted); }
 .g-note b { color: var(--cream); font-weight: 600; }
 @media (max-width: 640px) { .g-left { margin-left: 0; width: 100%; } }
+@media (max-width: 420px) { .tabs button:last-child:nth-child(odd) { grid-column: span 2; } }
+@media (min-width: 421px) and (max-width: 760px) { .tabs button:nth-child(4) { grid-column: 1 / span 2; } .tabs button:nth-child(4) ~ button { grid-column: span 1; } }
