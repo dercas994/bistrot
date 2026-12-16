@@ -590,7 +590,15 @@ export function parseItemPage(html, id) {
       pct: n.count && n.outof && n.outof >= 30 ? Math.round((n.count / n.outof) * 1000) / 10 : null }))
     .sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1)).slice(0, 8);
   const dropPct = droppedBy.find((d) => d.pct !== null)?.pct ?? null;
-  return { id, name, rewardFrom, soldBy, containedIn, droppedBy, dropPct };
+  // "sourcemore" del JSON dell'oggetto: t=6 → creato con una ricetta (spell), s = professione
+  const crafted = [];
+  const sm = html.match(new RegExp(`"id":${id},[^{}]*?"sourcemore":(\\[[^\\]]*\\])`));
+  if (sm) {
+    try {
+      for (const x of JSON.parse(sm[1])) if (x.t === 6 && x.ti) crafted.push({ spell: x.ti, name: x.n || "", skill: x.s ?? null });
+    } catch { /* formato inatteso */ }
+  }
+  return { id, name, rewardFrom, soldBy, containedIn, droppedBy, dropPct, crafted };
 }
 
 // Pagina di verifica anti-bot al posto del contenuto vero.
@@ -782,4 +790,19 @@ export function unknownItemsOf(guide) {
     if ((!k || k === "unknown" || k === "other") && r.entity?.t === "item") ids.add(r.entity.id);
   }
   return [...ids];
+}
+
+// ---------- pagina di una ricetta (spell): materiali e da dove si impara ----------
+export function parseSpellPage(html, id) {
+  const name = decode((html.match(/<h1[^>]*>([^<]+)<\/h1>/) || [])[1] || "");
+  const h = html.replace(/\\\//g, "/").replace(/\\"/g, '"');
+  const reagents = [];
+  const r = h.match(/Reagents:<br \/>([\s\S]*?)<\/div>/);
+  if (r) {
+    for (const m of r[1].matchAll(/item=(\d+)[^"]*"[^>]*>([^<]+)<\/a>(?:&nbsp;\((\d+)\))?/g)) {
+      if (!reagents.some((x) => x.id === +m[1])) reagents.push({ id: +m[1], name: decode(m[2]), qty: m[3] ? +m[3] : 1 });
+    }
+  }
+  const taughtBy = listview(html, "taught-by-item").map((n) => ({ id: n.id, name: n.name }));
+  return { id, name, reagents, taughtBy };
 }

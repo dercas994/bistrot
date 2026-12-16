@@ -86,6 +86,7 @@ function pageStart(token, api) {
         : [];
       // oggetti-fonte (casse, token): da quali quest arrivano (solo se mancanti o vecchi)
       // al massimo 40 oggetti per aggiornamento, per non far scattare la verifica anti-bot di Wowhead
+      const spells = new Set();
       const first = await stale("item", prio);
       const itemList = [...first, ...(await stale("item", items)).filter((id) => !first.includes(id))].slice(0, Math.max(40, Math.min(first.length, 60)));
       p.total += itemList.length;
@@ -93,7 +94,18 @@ function pageStart(token, api) {
         p.step = `Oggetto ${id} (fonte e probabilità di drop)`;
         const html = await fetch(`${WH}/item=${id}`).then((r) => r.text());
         const j = await send(`${api}?action=upload-item&id=${id}`, html);
-        if (j.error) p.log.push(`oggetto ${id}: ${j.error}`); else (j.quests || []).forEach((q) => quests.add(q));
+        if (j.error) p.log.push(`oggetto ${id}: ${j.error}`); else { (j.quests || []).forEach((q) => quests.add(q)); (j.spells || []).forEach((sp) => spells.add(sp)); }
+        p.current++;
+        await pause(900);
+      }
+      // ricette dei pezzi craftati (tier di Forever): materiali
+      const spellList = (await stale("spell", spells)).slice(0, 40);
+      p.total += spellList.length;
+      for (const id of spellList) {
+        p.step = `Ricetta ${id} (materiali)`;
+        const html = await fetch(`${WH}/spell=${id}`).then((r) => r.text());
+        const j = await send(`${api}?action=upload-spell&id=${id}`, html);
+        if (j.error) p.log.push(`ricetta ${id}: ${j.error}`);
         p.current++;
         await pause(900);
       }

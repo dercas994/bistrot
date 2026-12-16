@@ -1,4 +1,4 @@
-import { instanceOf, RAID_RE, wingMerges } from "./supabase/functions/bistrot/wings.js?v=40";
+import { instanceOf, RAID_RE, wingMerges } from "./supabase/functions/bistrot/wings.js?v=41";
 // BiStrot - logica del sito.
 // Legge il personaggio (Battle.net, tramite la Edge Function) e la lista BiS
 // (Wowhead, già salvata nel database) e costruisce il piano per completarla.
@@ -1478,6 +1478,20 @@ function resolveSources(row) {
     const q = pickSide(it.rewardFrom);
     addEnt("quest", q.id, q.name);
     sources.push({ kind: "quest", tokens: [{ t: "quest", id: q.id }] });
+  }
+  const craft = (it.crafted || [])[0];
+  const sp = craft && state.bis.spells?.[craft.spell];
+  if (!sources.length && craft) {
+    addEnt("spell", craft.spell, craft.name || sp?.name);
+    const SKILL = { 164: "Blacksmithing", 165: "Leatherworking", 171: "Alchemy", 197: "Tailoring", 202: "Engineering", 333: "Enchanting", 755: "Jewelcrafting" };
+    if (craft.skill) addEnt("skill", craft.skill, SKILL[craft.skill]);
+    const toks = [{ t: "spell", id: craft.spell }];
+    if (craft.skill) toks.push({ t: "text", v: "(" }, { t: "skill", id: craft.skill }, { t: "text", v: ")" });
+    if (sp?.reagents?.length) {
+      toks.push({ t: "text", v: ":" });
+      sp.reagents.forEach((r, i) => { addEnt("item", r.id, r.name); if (i) toks.push({ t: "text", v: "," }); toks.push({ t: "item", id: r.id, qty: r.qty > 1 ? r.qty : undefined }); });
+    }
+    sources.push({ kind: "craft", tokens: toks });
   }
   const boss = (it.droppedBy || []).find((d) => d.boss) || (it.droppedBy || [])[0];
   if (!sources.length && boss) {

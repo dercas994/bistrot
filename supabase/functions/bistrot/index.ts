@@ -19,7 +19,7 @@
 
 import postgres from "npm:postgres@3.4.5";
 import { instanceOf, RAID_RE, wingMerges } from "./wings.js";
-import { diffGuides, dropItemsOf, isChallenge, parseConsumables, parseGuide, parseItemPage, parseQuest, parseStatPriority, parseTalentGuide, questIdsOf, tokenItemsOf, unknownItemsOf } from "./parser.js";
+import { diffGuides, dropItemsOf, isChallenge, parseConsumables, parseGuide, parseItemPage, parseQuest, parseSpellPage, parseStatPriority, parseTalentGuide, questIdsOf, tokenItemsOf, unknownItemsOf } from "./parser.js";
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { max: 2, prepare: false });
 
@@ -80,6 +80,12 @@ async function getBis(path: string) {
   if (req.length) {
     for (const it of await sql`select id, data from bistrot.items where id = any(${req})`) items[it.id] = it.data;
   }
+  // ricette dei pezzi craftati (es. i tier di Forever): materiali
+  const spellIds = [...new Set(Object.values(items).flatMap((it: any) => (it.crafted || []).map((c: any) => c.spell)))];
+  const spells: Record<string, any> = {};
+  if (spellIds.length) {
+    for (const sp of await sql`select id, data from bistrot.spells where id = any(${spellIds})`) spells[sp.id] = sp.data;
+  }
   // nomi delle zone (per i drop letti dalle pagine degli oggetti, che danno solo l'ID della zona)
   const zids = [...new Set(Object.values(items).flatMap((it: any) => (it.droppedBy || []).map((d: any) => d.zone)).filter(Boolean).map(String))];
   const zoneNames: Record<string, string> = {};
@@ -97,7 +103,7 @@ async function getBis(path: string) {
   const changes = await sql`
     select id, set_name as set, slot, kind, from_item as "from", to_item as "to", at
     from bistrot.guide_changes where path = ${path} and at > now() - interval '30 days' order by at desc, id limit 60`;
-  return { ...describe(path), ...g.data, savedAt: g.updated_at, quests, items, consumables, talentBuilds, talentTrees, changes, statPriority, zoneNames };
+  return { ...describe(path), ...g.data, savedAt: g.updated_at, quests, items, consumables, talentBuilds, talentTrees, changes, statPriority, zoneNames, spells };
 }
 
 // ---------- caricamento dal browser ----------
@@ -145,7 +151,16 @@ async function uploadItem(id: number, html: string) {
   await sql`
     insert into bistrot.items (id, data, updated_at) values (${id}, ${sql.json(it)}, now())
     on conflict (id) do update set data = excluded.data, updated_at = now()`;
-  return { id, name: it.name, quests: it.rewardFrom.map((q: any) => q.id) };
+  return { id, name: it.name, quests: it.rewardFrom.map((q: any) => q.id), spells: (it.crafted || []).map((c: any) => c.spell) };
+}
+
+async function uploadSpell(id: number, html: string) {
+  const sp = parseSpellPage(html, id);
+  if (!sp.name) throw new HttpError(422, "Pagina ricetta non riconosciuta");
+  await sql`
+    insert into bistrot.spells (id, data, updated_at) values (${id}, ${sql.json(sp)}, now())
+    on conflict (id) do update set data = excluded.data, updated_at = now()`;
+  return { id, name: sp.name, reagents: sp.reagents.length };
 }
 
 async function uploadTalents(path: string, src: string, html: string) {
@@ -552,6 +567,11 @@ Deno.serve(async (req) => {
         if (!Number.isInteger(id) || id <= 0) throw new HttpError(400, "ID oggetto non valido");
         return json(await uploadItem(id, html));
       }
+      if (action === "upload-spell") {
+        const id = Number(u.searchParams.get("id"));
+        if (!Number.isInteger(id) || id <= 0) throw new HttpError(400, "ID ricetta non valido");
+        return json(await uploadSpell(id, html));
+      }
       if (action === "upload-quest") {
         const id = Number(u.searchParams.get("id"));
         if (!Number.isInteger(id) || id <= 0) throw new HttpError(400, "ID quest non valido");
@@ -574,8 +594,10 @@ Deno.serve(async (req) => {
     if (action === "stale") {
       const kind = u.searchParams.get("kind");
       const ids = (u.searchParams.get("ids") || "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 500);
-      if (!ids.length || !["quest", "item"].includes(kind || "")) return json([]);
-      const fresh = kind === "quest"
+      if (!ids.length || !["quest", "item", "spell"].includes(kind || "")) return json([]);
+      const fresh = kind === "spell"
+        ? await sql`select id from bistrot.spells where id = any(${ids}) and updated_at > now() - interval '14 days'`
+        : kind === "quest"
         ? await sql`select id from bistrot.quests where id = any(${ids}) and updated_at > now() - interval '14 days' and data->>'name' not ilike '%javascript is disabled%' and data->>'name' <> ''`
         : await sql`select id from bistrot.items where id = any(${ids}) and updated_at > now() - interval '14 days' and data->>'name' not ilike '%javascript is disabled%'`;
       const ok = new Set(fresh.map((r) => r.id));
