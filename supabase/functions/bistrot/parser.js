@@ -330,12 +330,16 @@ export function decodePlanner(code) {
     let j = i + 1, ok = true;
     const slots = [];
     for (let k = 0; k < n; k++) {
-      const extra = a[j], slot = a[j + 1], item = a[j + 2];
-      if (extra === undefined || item === undefined || extra > 6 || slot > 40 || item < 1) { ok = false; break; }
-      slots.push({ slot, item, extra: a.slice(j + 3, j + 3 + extra) });
+      // il primo valore è una maschera di bit: ogni bit acceso = un valore extra (incantamento, gemma...)
+      const flags = a[j], slot = a[j + 1], item = a[j + 2];
+      if (flags === undefined || item === undefined || flags > 1023 || slot > 40 || item < 1) { ok = false; break; }
+      let extra = 0;
+      for (let b = flags; b; b >>= 1) extra += b & 1;
+      slots.push({ slot, item, extra: a.slice(j + 3, j + 3 + extra), flags });
       j += 3 + extra;
     }
-    if (ok && j === a.length) return slots;
+    // dopo gli slot può esserci una piccola coda (altre sezioni vuote)
+    if (ok && j <= a.length && a.length - j <= 2) return slots;
   }
   return null;
 }
