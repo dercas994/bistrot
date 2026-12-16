@@ -19,6 +19,7 @@
 
 import postgres from "npm:postgres@3.4.5";
 import { instanceOf, RAID_RE, wingMerges } from "./wings.js";
+import { buildAddonData } from "./addon.ts";
 import { diffGuides, dropItemsOf, isChallenge, parseConsumables, parseGuide, parseItemPage, parseQuest, parseSpellPage, parseStatPriority, parseTalentGuide, questIdsOf, tokenItemsOf, unknownItemsOf } from "./parser.js";
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { max: 2, prepare: false });
@@ -542,6 +543,8 @@ async function getGuildPlan(region: string, slug: string) {
   return out;
 }
 
+let addonCache: { at: number; version: number; text: string } | null = null;
+
 // ---------- handler ----------
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
@@ -550,6 +553,7 @@ Deno.serve(async (req) => {
   try {
     if (req.method === "POST") {
       await checkToken(req);
+      addonCache = null; // dati cambiati: l'addon va rigenerato
       if (action === "upload-talent-trees") {
         const cls = (u.searchParams.get("class") || "").toLowerCase();
         if (!/^[a-z-]{3,20}$/.test(cls)) throw new HttpError(400, "Classe non valida");
@@ -605,6 +609,14 @@ Deno.serve(async (req) => {
     }
 
     if (action === "guides") return json(await listGuides(), 200, 300);
+
+    // Dati per l'addon in gioco (Data.lua) e la sola versione (per il sito)
+    if (action === "addon-data" || action === "addon-version") {
+      const now = Date.now();
+      if (!addonCache || now - addonCache.at > 5 * 60e3) addonCache = { at: now, ...(await buildAddonData(sql)) };
+      if (action === "addon-version") return json({ version: addonCache.version });
+      return new Response(addonCache.text, { headers: { ...CORS, "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
+    }
 
     // Classi i cui alberi dei talenti mancano o hanno più di 30 giorni.
     if (action === "stale-trees") {

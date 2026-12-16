@@ -1,0 +1,588 @@
+-- BiStrot: consumabili per il raid, liste BiS e prezzi d'asta dei pezzi da craftare.
+-- I dati (Data.lua) arrivano da https://dercas994.github.io/bistrot/ : riscarica l'addon dal sito per aggiornarli.
+
+local ADDON = ...
+local DATA = BiStrotData or { version = 0, specs = {}, names = {} }
+local PREFIX = "BiStrot"
+local SITE = "dercas994.github.io/bistrot"
+
+BiStrotDB = BiStrotDB or {}
+
+local function msg(text) print("|cffe0b25bBiStrot|r: " .. text) end
+
+-- ---------------------------------------------------------------- dati di base
+local TREES = {
+  druid = { "balance", "feral", "restoration" }, hunter = { "beast-mastery", "marksmanship", "survival" },
+  mage = { "arcane", "fire", "frost" }, paladin = { "holy", "protection", "retribution" },
+  priest = { "discipline", "holy", "shadow" }, rogue = { "assassination", "combat", "subtlety" },
+  shaman = { "elemental", "enhancement", "restoration" }, warlock = { "affliction", "demonology", "destruction" },
+  warrior = { "arms", "fury", "protection" },
+}
+local SLOT_INV = { HEAD = { 1 }, NECK = { 2 }, SHOULDER = { 3 }, CHEST = { 5 }, WAIST = { 6 }, LEGS = { 7 }, FEET = { 8 },
+  WRIST = { 9 }, HANDS = { 10 }, FINGER = { 11, 12 }, TRINKET = { 13, 14 }, BACK = { 15 }, MAIN_HAND = { 16 }, OFF_HAND = { 17 }, RANGED = { 18 } }
+local SLOT_IT = { HEAD = "Testa", NECK = "Collo", SHOULDER = "Spalle", BACK = "Mantello", CHEST = "Torso", WRIST = "Polsi",
+  HANDS = "Mani", WAIST = "Cintura", LEGS = "Gambe", FEET = "Piedi", FINGER = "Anello", TRINKET = "Monile",
+  MAIN_HAND = "Mano principale", OFF_HAND = "Mano secondaria", RANGED = "A distanza" }
+local CLASS_IT = { druid = "Druido", hunter = "Cacciatore", mage = "Mago", paladin = "Paladino", priest = "Sacerdote",
+  rogue = "Ladro", shaman = "Sciamano", warlock = "Stregone", warrior = "Guerriero" }
+
+local GREEN, YELLOW, RED, GREY, GOLD = "|cff6fd36f", "|cffe8a33d", "|cffe06060", "|cff9d9d9d", "|cffe0b25b"
+
+local function charKey() return (UnitName("player") or "?") .. "-" .. (GetRealmName() or "?") end
+local function charDB()
+  BiStrotDB.chars = BiStrotDB.chars or {}
+  local k = charKey()
+  BiStrotDB.chars[k] = BiStrotDB.chars[k] or {}
+  return BiStrotDB.chars[k]
+end
+
+local function itemName(id)
+  local n = GetItemInfo and GetItemInfo(id)
+  return n or (DATA.names and DATA.names[id]) or ("oggetto " .. id)
+end
+
+local function itemCount(id)
+  if C_Item and C_Item.GetItemCount then
+    local ok, n = pcall(C_Item.GetItemCount, id, true)
+    if ok and n then return n end
+  end
+  if GetItemCount then return GetItemCount(id, true) or 0 end
+  return 0
+end
+
+local function money(c)
+  if not c then return GREY .. "?|r" end
+  if GetMoneyString then return GetMoneyString(c, true) end
+  return string.format("%dg %ds %dc", c / 10000, (c / 100) % 100, c % 100)
+end
+
+local function title(s) return (s:gsub("%-", " "):gsub("^%l", string.upper)) end
+
+-- ---------------------------------------------------------------- specializzazione e lista
+local function playerClass()
+  local _, file = UnitClass("player")
+  return file and file:lower() or nil
+end
+
+local function specsOfClass(cls)
+  local out = {}
+  for _, s in ipairs(DATA.specs or {}) do if s.class == cls then out[#out + 1] = s end end
+  return out
+end
+
+-- punti nei tre alberi (API classica GetTalentTabInfo, nelle sue varie forme)
+local function treePoints(i)
+  if not GetTalentTabInfo then return 0 end
+  local r = { pcall(GetTalentTabInfo, i) }
+  if not r[1] then return 0 end
+  if type(r[2]) == "number" then return tonumber(r[6]) or 0 end
+  return tonumber(r[4]) or 0
+end
+
+local function guessTree(cls)
+  local trees = TREES[cls]
+  if not trees then return nil end
+  local best, bestPts = nil, 0
+  for i = 1, 3 do
+    local p = treePoints(i)
+    if p > bestPts then best, bestPts = trees[i], p end
+  end
+  if not best and GetSpecialization then
+    local ok, idx = pcall(GetSpecialization)
+    if ok and idx and trees[idx] then best = trees[idx] end
+  end
+  return best
+end
+
+local function currentSpec()
+  local cls = playerClass()
+  local list = specsOfClass(cls)
+  if #list == 0 then return nil, list end
+  local db = charDB()
+  if db.path then for _, s in ipairs(list) do if s.path == db.path then return s, list end end end
+  local tree = guessTree(cls)
+  for _, s in ipairs(list) do if s.spec == tree and s.variant ~= "tank" then return s, list end end
+  for _, s in ipairs(list) do if s.spec == tree then return s, list end end
+  return list[1], list
+end
+
+local function wornBySlot()
+  local out = {}
+  for slot, invs in pairs(SLOT_INV) do
+    out[slot] = {}
+    for _, inv in ipairs(invs) do
+      local id = GetInventoryItemID("player", inv)
+      if id then table.insert(out[slot], id) end
+    end
+  end
+  return out
+end
+
+local function hasTwoHand()
+  local id = GetInventoryItemID("player", 16)
+  if not id then return false end
+  local equipLoc = select(9, GetItemInfo(id))
+  return equipLoc == "INVTYPE_2HWEAPON"
+end
+
+-- stato di ogni riga: ok (BiS), close (alternativa delle classifiche), missing
+local function analyse(spec, set)
+  local worn = wornBySlot()
+  local used, out = {}, {}
+  local twoHand = hasTwoHand()
+  for _, row in ipairs(set.rows) do
+    local ids = { [row.id] = true }
+    for _, a in ipairs(row.alts or {}) do ids[a] = true end
+    local status, current = "missing", nil
+    for _, w in ipairs(worn[row.slot] or {}) do
+      if ids[w] and not used[row.slot .. w] then status, current = "ok", w; used[row.slot .. w] = true; break end
+    end
+    if status ~= "ok" then
+      for _, w in ipairs(worn[row.slot] or {}) do
+        if not used[row.slot .. w] then
+          current = w
+          if spec.rank[w] then status = "close" end
+          break
+        end
+      end
+    end
+    if row.slot == "OFF_HAND" and twoHand and status ~= "ok" then status = "skip" end
+    out[#out + 1] = { row = row, status = status, current = current }
+  end
+  return out
+end
+
+local LOW = { "pre", "budget", "low", "effort", "realistic", "approachable", "cheap" }
+local function isLow(name)
+  local n = name:lower()
+  for _, w in ipairs(LOW) do if n:find(w, 1, true) then return true end end
+  return false
+end
+
+local function defaultSetIndex(spec)
+  for i, s in ipairs(spec.sets) do
+    local n = s.name:lower()
+    if s.pre and not (n:find("budget") or n:find("low") or n:find("effort")) then return i end
+  end
+  for i, s in ipairs(spec.sets) do if s.pre then return i end end
+  return 1
+end
+
+-- pre-raid completata → lista successiva (Phase 1, Raid BiS...)
+local promotedFrom
+local function currentSet(spec)
+  promotedFrom = nil
+  local db = charDB()
+  if db.set and db.setPath == spec.path then
+    for i, s in ipairs(spec.sets) do if s.name == db.set then return s, i end end
+  end
+  local d = defaultSetIndex(spec)
+  local set = spec.sets[d]
+  if set and set.pre then
+    local done = true
+    for _, r in ipairs(analyse(spec, set)) do if r.status == "missing" then done = false; break end end
+    if done then
+      for i, s in ipairs(spec.sets) do
+        if i ~= d and not isLow(s.name) then promotedFrom = set.name; return s, i end
+      end
+    end
+  end
+  return set, d
+end
+
+-- ---------------------------------------------------------------- prezzi d'asta
+BiStrotDB.prices = BiStrotDB.prices or {}
+
+local function ahPrice(id)
+  local api = Auctionator and Auctionator.API and Auctionator.API.v1
+  if api and api.GetAuctionPriceByItemID then
+    local ok, p = pcall(api.GetAuctionPriceByItemID, ADDON, id)
+    if ok and p and p > 0 then return p, "Auctionator" end
+  end
+  local e = BiStrotDB.prices[id]
+  if e and e.p then return e.p, e.t end
+  return nil
+end
+
+local scan = { queue = {}, busy = nil, open = false }
+
+local function craftRows()
+  local spec = currentSpec()
+  if not spec then return {} end
+  local set = currentSet(spec)
+  local out = {}
+  if not set then return out end
+  for _, r in ipairs(analyse(spec, set)) do
+    if r.row.craft and r.status ~= "ok" then out[#out + 1] = r.row end
+  end
+  return out
+end
+
+local function queueScan()
+  scan.queue = {}
+  local seen = {}
+  for _, row in ipairs(craftRows()) do
+    if not seen[row.id] then seen[row.id] = true; table.insert(scan.queue, row.id) end
+    for _, m in ipairs(row.craft) do
+      if not seen[m[1]] then seen[m[1]] = true; table.insert(scan.queue, m[1]) end
+    end
+  end
+  return #scan.queue
+end
+
+local refresh -- definita più sotto (finestra)
+
+local function scanNext()
+  if not scan.open or not C_AuctionHouse then scan.busy = nil; return end
+  local id = table.remove(scan.queue, 1)
+  if not id then scan.busy = nil; msg("prezzi d'asta aggiornati."); if refresh then refresh() end; return end
+  scan.busy = id
+  local ok = pcall(function()
+    local key = C_AuctionHouse.MakeItemKey(id)
+    C_AuctionHouse.SendSearchQuery(key, { { sortOrder = Enum.AuctionHouseSortOrder.Price, reverseSort = false } }, false)
+  end)
+  -- se non arriva risposta in 4 secondi si passa al successivo
+  C_Timer.After(ok and 4 or 0.2, function() if scan.busy == id then BiStrotDB.prices[id] = { p = false, t = time() }; scanNext() end end)
+end
+
+local function savePrice(id, p)
+  BiStrotDB.prices[id] = { p = p or false, t = time() }
+  if scan.busy == id then scan.busy = nil; C_Timer.After(1.2, scanNext) end
+end
+
+-- ---------------------------------------------------------------- finestra
+local frame, body, tabs, curTab = nil, nil, {}, "cons"
+
+local function line(t, s) t[#t + 1] = s end
+
+local function textCons(spec)
+  local t = {}
+  if #(spec.consumables or {}) == 0 then
+    line(t, GREY .. "La guida Wowhead di questa specializzazione non ha una lista di consumabili.|r")
+    return table.concat(t, "\n"), 0
+  end
+  local group, missing = nil, 0
+  for _, c in ipairs(spec.consumables) do
+    if c.group ~= group then group = c.group; line(t, " "); line(t, GOLD .. (group ~= "" and group or "Consumabili") .. "|r") end
+    local n = 0
+    for _, id in ipairs(c.ids) do n = n + itemCount(id) end
+    local name = itemName(c.ids[1])
+    if c.buff and n == 0 then
+      line(t, GREY .. "  •  " .. name .. " (buff)|r")
+    elseif n > 0 then
+      line(t, GREEN .. "  ✓  " .. name .. "|r  ×" .. n)
+    else
+      missing = missing + 1
+      line(t, RED .. "  ✗  " .. name .. "|r")
+    end
+  end
+  line(t, " ")
+  line(t, GREY .. "Conta borse e banca (la banca dopo averla aperta almeno una volta).|r")
+  return table.concat(t, "\n"), missing
+end
+
+local function textBis(spec)
+  local t = {}
+  local set = currentSet(spec)
+  if not set then return GREY .. "Nessuna lista BiS per questa specializzazione.|r" end
+  local rows = analyse(spec, set)
+  local ok, total = 0, 0
+  for _, r in ipairs(rows) do if r.status ~= "skip" then total = total + 1; if r.status == "ok" then ok = ok + 1 end end end
+  line(t, GOLD .. "Lista: " .. set.name .. "|r   " .. ok .. "/" .. total .. " pezzi BiS")
+  if promotedFrom then line(t, GREEN .. "Hai completato " .. promotedFrom .. ": ti mostro la lista successiva.|r") end
+  line(t, " ")
+  for _, r in ipairs(rows) do
+    local slot = SLOT_IT[r.row.slot] or r.row.slot
+    if r.status == "ok" then
+      line(t, GREEN .. "✓ " .. slot .. ":|r " .. itemName(r.row.id))
+    elseif r.status == "skip" then
+      line(t, GREY .. "– " .. slot .. ": arma a due mani|r")
+    elseif r.status == "close" then
+      line(t, YELLOW .. "~ " .. slot .. ":|r " .. itemName(r.row.id) .. GREY .. "  (hai " .. itemName(r.current) .. ", " .. spec.rank[r.current] .. ")|r")
+    else
+      line(t, RED .. "✗ " .. slot .. ":|r " .. itemName(r.row.id) .. (r.row.craft and GREY .. "  (da craftare)|r" or ""))
+    end
+  end
+  line(t, " ")
+  line(t, GREY .. "Dove prenderli, quest e dungeon: " .. SITE .. "|r")
+  return table.concat(t, "\n")
+end
+
+local function textCraft(spec)
+  local t = {}
+  local rows = craftRows()
+  if #rows == 0 then
+    line(t, GREY .. "Nessun pezzo da craftare che ti manca in questa lista.|r")
+    return table.concat(t, "\n")
+  end
+  if not scan.open then line(t, GREY .. "Apri la casa d'aste e premi \"Aggiorna prezzi\" per leggere i prezzi.|r") end
+  if Auctionator then line(t, GREY .. "Prezzi da Auctionator quando li ha.|r") end
+  for _, row in ipairs(rows) do
+    line(t, " ")
+    line(t, GOLD .. itemName(row.id) .. "|r  " .. GREY .. "(" .. (SLOT_IT[row.slot] or row.slot) .. ")|r")
+    local total, known = 0, true
+    for _, m in ipairs(row.craft) do
+      local id, qty = m[1], m[2]
+      local have = itemCount(id)
+      local p = ahPrice(id)
+      local need = math.max(0, qty - have)
+      if need > 0 then
+        if p then total = total + p * need else known = false end
+      end
+      local col = have >= qty and GREEN or RED
+      line(t, "   " .. col .. have .. "/" .. qty .. "|r  " .. itemName(id) .. (p and GREY .. "  " .. money(p) .. " cad.|r" or ""))
+    end
+    local finished = ahPrice(row.id)
+    local cost = total > 0 and money(total) or (known and "0" or "?")
+    line(t, "   Materiali da comprare: " .. cost .. (known and "" or GREY .. " (alcuni prezzi mancano)|r"))
+    if finished then
+      line(t, "   Pezzo finito in asta: " .. money(finished))
+      if known then
+        line(t, "   " .. (total < finished and GREEN .. "→ conviene craftarlo|r" or YELLOW .. "→ conviene comprarlo finito|r"))
+      end
+    end
+  end
+  return table.concat(t, "\n")
+end
+
+refresh = function()
+  if not frame or not frame:IsShown() then return end
+  local spec, list = currentSpec()
+  if not spec then
+    frame.head:SetText("Nessuna lista per la tua classe nei dati di BiStrot.")
+    body:SetText("")
+    return
+  end
+  local set = currentSet(spec)
+  frame.head:SetText(GOLD .. (CLASS_IT[spec.class] or spec.class) .. " " .. title(spec.spec) .. (spec.variant and (" (" .. spec.variant .. ")") or "") ..
+    "|r · " .. (set and set.name or "-"))
+  local text
+  if curTab == "cons" then text = textCons(spec)
+  elseif curTab == "bis" then text = textBis(spec)
+  else text = textCraft(spec) end
+  body:SetText(text)
+  frame.child:SetHeight(body:GetStringHeight() + 20)
+  frame.scanBtn:SetShown(curTab == "craft")
+  frame.scanBtn:SetEnabled(scan.open and C_AuctionHouse ~= nil and not scan.busy)
+  for k, b in pairs(tabs) do b:SetAlpha(k == curTab and 1 or 0.6) end
+end
+
+local function cycleSpec(dir)
+  local spec, list = currentSpec()
+  if not spec or #list < 2 then return end
+  local i = 1
+  for k, s in ipairs(list) do if s == spec then i = k end end
+  i = (i - 1 + dir) % #list + 1
+  charDB().path = list[i].path
+  refresh()
+end
+
+local function cycleSet(dir)
+  local spec = currentSpec()
+  if not spec or #spec.sets < 2 then return end
+  local _, i = currentSet(spec)
+  i = (i - 1 + dir) % #spec.sets + 1
+  local db = charDB()
+  db.set, db.setPath = spec.sets[i].name, spec.path
+  refresh()
+end
+
+local function button(parent, text, w, onClick)
+  local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+  b:SetSize(w, 22)
+  b:SetText(text)
+  b:SetScript("OnClick", onClick)
+  return b
+end
+
+local function buildFrame()
+  frame = CreateFrame("Frame", "BiStrotFrame", UIParent, "BasicFrameTemplateWithInset")
+  frame:SetSize(470, 520)
+  frame:SetPoint("CENTER")
+  frame:SetMovable(true)
+  frame:EnableMouse(true)
+  frame:RegisterForDrag("LeftButton")
+  frame:SetScript("OnDragStart", frame.StartMoving)
+  frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
+  frame:SetClampedToScreen(true)
+  table.insert(UISpecialFrames, "BiStrotFrame")
+  frame.title = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  frame.title:SetPoint("TOP", 0, -6)
+  frame.title:SetText("BiStrot")
+
+  frame.head = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  frame.head:SetPoint("TOPLEFT", 14, -32)
+  frame.head:SetPoint("RIGHT", -14, 0)
+  frame.head:SetJustifyH("LEFT")
+
+  local x = 12
+  for _, def in ipairs({ { "cons", "Consumabili", 100 }, { "bis", "BiS", 60 }, { "craft", "Craft e asta", 100 } }) do
+    local k = def[1]
+    local b = button(frame, def[2], def[3], function() curTab = k; refresh() end)
+    b:SetPoint("TOPLEFT", x, -52)
+    tabs[k] = b
+    x = x + def[3] + 4
+  end
+  local sp = button(frame, "Spec ▸", 66, function() cycleSpec(1) end)
+  sp:SetPoint("TOPRIGHT", -12, -52)
+  local ls = button(frame, "Lista ▸", 66, function() cycleSet(1) end)
+  ls:SetPoint("RIGHT", sp, "LEFT", -4, 0)
+
+  local scroll = CreateFrame("ScrollFrame", nil, frame, "UIPanelScrollFrameTemplate")
+  scroll:SetPoint("TOPLEFT", 14, -82)
+  scroll:SetPoint("BOTTOMRIGHT", -32, 40)
+  frame.child = CreateFrame("Frame", nil, scroll)
+  frame.child:SetSize(410, 400)
+  scroll:SetScrollChild(frame.child)
+  body = frame.child:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  body:SetPoint("TOPLEFT", 0, 0)
+  body:SetWidth(410)
+  body:SetJustifyH("LEFT")
+  body:SetJustifyV("TOP")
+  body:SetSpacing(2)
+
+  frame.scanBtn = button(frame, "Aggiorna prezzi", 130, function()
+    if not scan.open then msg("apri prima la casa d'aste."); return end
+    if Auctionator then msg("uso anche i prezzi di Auctionator.") end
+    local n = queueScan()
+    if n == 0 then msg("niente da cercare."); return end
+    msg("cerco " .. n .. " prezzi in asta…")
+    scanNext()
+    refresh()
+  end)
+  frame.scanBtn:SetPoint("BOTTOMLEFT", 12, 10)
+  frame.ver = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  frame.ver:SetPoint("BOTTOMRIGHT", -14, 14)
+  frame.ver:SetText("dati " .. tostring(DATA.version))
+  frame:SetScript("OnShow", refresh)
+  frame:Hide()
+end
+
+local function toggle()
+  if not frame then buildFrame() end
+  if frame:IsShown() then frame:Hide() else frame:Show() end
+end
+
+SLASH_BISTROT1 = "/bistrot"
+SLASH_BISTROT2 = "/bis"
+SlashCmdList.BISTROT = function(arg)
+  arg = (arg or ""):lower()
+  if arg == "versione" or arg == "version" then msg("versione dei dati " .. tostring(DATA.version)); return end
+  toggle()
+  if arg == "bis" or arg == "craft" or arg == "cons" then curTab = arg; refresh() end
+end
+
+-- ---------------------------------------------------------------- tooltip
+local function tooltipLines(tt, id)
+  if not id or (InCombatLockdown and InCombatLockdown()) then return end
+  local spec = currentSpec()
+  if not spec then return end
+  local hits = {}
+  for _, s in ipairs(spec.sets) do
+    for _, r in ipairs(s.rows) do
+      local match = r.id == id
+      if not match then for _, a in ipairs(r.alts or {}) do if a == id then match = true end end end
+      if match then hits[#hits + 1] = s.name; break end
+    end
+  end
+  if #hits > 0 then
+    tt:AddLine(GOLD .. "BiStrot:|r BiS in " .. table.concat(hits, ", "), 1, 1, 1, true)
+  elseif spec.rank[id] then
+    tt:AddLine(GOLD .. "BiStrot:|r " .. spec.rank[id] .. " per " .. title(spec.spec), 1, 1, 1, true)
+  end
+end
+
+if TooltipDataProcessor and Enum and Enum.TooltipDataType then
+  TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tt, data)
+    if tt ~= GameTooltip and tt ~= ItemRefTooltip then return end
+    pcall(tooltipLines, tt, data and data.id)
+  end)
+elseif GameTooltip and GameTooltip.HookScript then
+  local function hook(tt)
+    local _, link = tt:GetItem()
+    local id = link and tonumber(link:match("item:(%d+)"))
+    pcall(tooltipLines, tt, id)
+  end
+  GameTooltip:HookScript("OnTooltipSetItem", hook)
+  if ItemRefTooltip then ItemRefTooltip:HookScript("OnTooltipSetItem", hook) end
+end
+
+-- ---------------------------------------------------------------- versione via gilda
+local warned, lastReply = false, 0
+local function announce()
+  if not (C_ChatInfo and C_ChatInfo.SendAddonMessage) or not IsInGuild() then return end
+  if IsInInstance and IsInInstance() then return end
+  pcall(C_ChatInfo.SendAddonMessage, PREFIX, "V:" .. tostring(DATA.version), "GUILD")
+end
+
+-- ---------------------------------------------------------------- eventi
+local ev = CreateFrame("Frame")
+ev:RegisterEvent("PLAYER_LOGIN")
+ev:RegisterEvent("PLAYER_ENTERING_WORLD")
+ev:RegisterEvent("CHAT_MSG_ADDON")
+ev:RegisterEvent("AUCTION_HOUSE_SHOW")
+ev:RegisterEvent("AUCTION_HOUSE_CLOSED")
+ev:RegisterEvent("BAG_UPDATE_DELAYED")
+ev:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
+pcall(ev.RegisterEvent, ev, "COMMODITY_SEARCH_RESULTS_UPDATED")
+pcall(ev.RegisterEvent, ev, "ITEM_SEARCH_RESULTS_UPDATED")
+
+ev:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
+  if event == "PLAYER_LOGIN" then
+    if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then C_ChatInfo.RegisterAddonMessagePrefix(PREFIX) end
+    C_Timer.After(15, announce)
+    if (DATA.version or 0) > 0 then
+      local y, m, d = tostring(DATA.version):match("^(%d%d%d%d)(%d%d)(%d%d)")
+      local age = y and (time() - time({ year = tonumber(y), month = tonumber(m), day = tonumber(d), hour = 12 })) / 86400 or 0
+      if age > 14 then msg("i dati hanno più di due settimane: riscarica l'addon da " .. SITE) end
+    end
+  elseif event == "PLAYER_ENTERING_WORLD" then
+    local inInst, kind = IsInInstance()
+    if inInst and kind == "raid" then
+      C_Timer.After(5, function()
+        local spec = currentSpec()
+        if not spec then return end
+        local _, missing = textCons(spec)
+        if missing > 0 then msg("ti mancano " .. missing .. " consumabili consigliati. /bistrot per la lista.") end
+      end)
+    end
+  elseif event == "CHAT_MSG_ADDON" then
+    if a1 ~= PREFIX then return end
+    local v = tonumber((a2 or ""):match("^V:(%d+)"))
+    if not v then return end
+    local mine = DATA.version or 0
+    if v > mine and not warned then
+      warned = true
+      local who = (a4 or ""):gsub("%-.*", "")
+      msg("c'è una versione più nuova dei dati (" .. who .. " ce l'ha). Riscarica l'addon da " .. SITE)
+    elseif v < mine and time() - lastReply > 600 then
+      lastReply = time()
+      C_Timer.After(math.random(2, 10), announce)
+    end
+  elseif event == "AUCTION_HOUSE_SHOW" then
+    scan.open = true
+    refresh()
+  elseif event == "AUCTION_HOUSE_CLOSED" then
+    scan.open = false
+    scan.queue = {}
+    scan.busy = nil
+    refresh()
+  elseif event == "COMMODITY_SEARCH_RESULTS_UPDATED" then
+    local id = a1
+    if not id or id ~= scan.busy then return end
+    local p
+    local ok, info = pcall(C_AuctionHouse.GetCommoditySearchResultInfo, id, 1)
+    if ok and info then p = info.unitPrice end
+    savePrice(id, p)
+  elseif event == "ITEM_SEARCH_RESULTS_UPDATED" then
+    local key = a1
+    local id = key and key.itemID
+    if not id or id ~= scan.busy then return end
+    local p
+    local ok, info = pcall(C_AuctionHouse.GetItemSearchResultInfo, key, 1)
+    if ok and info then p = info.buyoutAmount or info.bidAmount end
+    savePrice(id, p)
+  elseif event == "BAG_UPDATE_DELAYED" or event == "PLAYER_EQUIPMENT_CHANGED" then
+    refresh()
+  end
+end)

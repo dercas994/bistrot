@@ -1,0 +1,10 @@
+## Interface: 16001, 120105
+## Title: BiStrot
+## Notes: Consumabili per il raid, liste BiS e prezzi d'asta dei pezzi da craftare (dati da dercas994.github.io/bistrot)
+## Author: dercas994
+## Version: @VERSION@
+## SavedVariables: BiStrotDB
+## IconTexture: Interface\Icons\INV_Misc_Food_15
+
+Data.lua
+Core.lua
