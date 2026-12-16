@@ -519,7 +519,7 @@ local function lineButton(i)
   local b = frame.lines[i]
   if b then return b end
   b = CreateFrame("Button", nil, frame.child)
-  b:SetFrameLevel(frame.child:GetFrameLevel() + 1)
+  b:SetFrameLevel((frame.child:GetFrameLevel() or 1) + 1)
   b.fs = b:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
   b.fs:SetPoint("TOPLEFT")
   b.fs:SetWidth(450)
@@ -666,8 +666,10 @@ local function buildFrame()
   frame.scroll = scroll
   frame.lines = {}
   -- sopra lo sfondo del riquadro interno (Inset) del template, che altrimenti copre il testo
-  scroll:SetFrameLevel((frame.Inset and frame.Inset:GetFrameLevel() or frame:GetFrameLevel()) + 5)
-  frame.child:SetFrameLevel(scroll:GetFrameLevel() + 1)
+  local inset = type(frame.Inset) == "table" and frame.Inset or nil
+  local base = (inset and inset:GetFrameLevel()) or frame:GetFrameLevel() or 1
+  scroll:SetFrameLevel(base + 5)
+  frame.child:SetFrameLevel(base + 6)
 
   frame.scanBtn = button(frame, "Aggiorna prezzi", 130, function()
     if not scan.open then msg("apri prima la casa d'aste."); return end
@@ -750,9 +752,10 @@ function BiStrot_Slash(arg)
   if arg == "debug" then
     if not frame then buildFrame() end
     local n, first = 0, nil
+    if not frame:IsShown() then frame:Show() end
     for _, b in ipairs(frame.lines or {}) do if b:IsShown() then n = n + 1; first = first or b.fs:GetText() end end
-    msg(("debug: righe %d, prima riga: %s, livelli finestra %d / testo %d / inset %s, area %dx%d"):format(n, tostring(first), frame:GetFrameLevel(),
-      frame.scroll:GetFrameLevel(), frame.Inset and frame.Inset:GetFrameLevel() or "-", frame.scroll:GetWidth() or 0, frame.scroll:GetHeight() or 0))
+    msg(("debug: righe %d, prima riga: %s, livelli finestra %d / testo %d / inset %s, area %dx%d"):format(n, tostring(first), frame:GetFrameLevel() or 0,
+      frame.scroll:GetFrameLevel() or 0, type(frame.Inset) == "table" and frame.Inset:GetFrameLevel() or "-", frame.scroll:GetWidth() or 0, frame.scroll:GetHeight() or 0))
     return
   end
   if arg == "icona" then
