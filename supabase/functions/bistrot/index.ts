@@ -313,6 +313,106 @@ async function getCharacter(region: string, slug: string) {
   return data;
 }
 
+// ---------- gilda: istanze da fare insieme ----------
+const CLASS_BY_ID: Record<number, string> = { 1: "warrior", 2: "paladin", 3: "hunter", 4: "rogue", 5: "priest", 7: "shaman", 8: "mage", 9: "warlock", 11: "druid" };
+const guildCache = new Map<string, { at: number; data: unknown }>();
+
+function defaultSetIndex(sets: any[]) {
+  const i = sets.findIndex((s) => /pre.?raid/i.test(s.name) && !/low|budget|effort/i.test(s.name));
+  if (i >= 0) return i;
+  const j = sets.findIndex((s) => /pre.?raid/i.test(s.name));
+  return j >= 0 ? j : 0;
+}
+
+async function pool<T, R>(items: T[], n: number, fn: (x: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (i < items.length) { const k = i++; out[k] = await fn(items[k]); }
+  }));
+  return out;
+}
+
+async function getGuildPlan(region: string, slug: string) {
+  const p = await bnet(region, `/profile/wow/character/${encodeURIComponent(slug)}`);
+  const g = p.guild;
+  if (!g?.slug) throw new HttpError(404, "Questo personaggio non è in una gilda.");
+  const key = `${region}:${g.slug}`;
+  const hit = guildCache.get(key);
+  if (hit && Date.now() - hit.at < 15 * 60e3) return hit.data;
+
+  const roster = await bnet(region, `/data/wow/guild/${encodeURIComponent(g.slug)}/roster`);
+  const max = Math.max(...(roster.members || []).map((m: any) => m.character?.level || 0), 60);
+  const members = (roster.members || []).map((m: any) => m.character).filter((c: any) => c?.slug && (c.level || 0) >= Math.min(60, max));
+  const guides = await sql`select path, class, spec, variant from bistrot.guides`;
+
+  const infos = await pool(members, 6, async (c: any) => {
+    const base = `/profile/wow/character/${encodeURIComponent(c.slug)}`;
+    const [eq, sp] = await Promise.all([bnet(region, `${base}/equipment`, true), bnet(region, `${base}/specializations`, true)]);
+    if (!eq) return null; // profilo non visibile
+    const cls = CLASS_BY_ID[c.playable_class?.id] || null;
+    let spec: string | null = null;
+    let best = -1;
+    for (const grp of sp?.specialization_groups || []) {
+      if (grp.is_active === false) continue;
+      for (const t of grp.specializations || []) if ((t.spent_points || 0) > best) { best = t.spent_points || 0; spec = t.specialization_name; }
+    }
+    spec = spec ? spec.toLowerCase().replace(/ combat$/, "").replace(/\s+/g, "-") : null;
+    const mine = guides.filter((x: any) => x.class === cls);
+    const guide = mine.find((x: any) => x.spec === spec && x.variant !== "tank") || mine.find((x: any) => x.spec === spec) || mine[0];
+    const items = (eq.equipped_items || []).map((it: any) => ({ id: it.item?.id, slot: it.slot?.type, inv: it.inventory_type?.type }));
+    return { name: c.name, surname: c.surname ?? null, slug: c.slug, cls, spec, path: guide?.path || null, items };
+  });
+
+  const paths = [...new Set(infos.filter(Boolean).map((x: any) => x.path).filter(Boolean))];
+  const data: Record<string, any> = {};
+  if (paths.length) for (const r of await sql`select path, data from bistrot.guides where path = any(${paths})`) data[r.path] = r.data;
+
+  const zones = new Map<number, any>();
+  const people: any[] = [];
+  for (const m of infos) {
+    if (!m) continue;
+    const gd = m.path ? data[m.path] : null;
+    if (!gd?.sets?.length) { people.push({ ...m, items: undefined, setName: null, have: 0, total: 0, missing: 0 }); continue; }
+    const set = gd.sets[defaultSetIndex(gd.sets)];
+    const worn = new Set(m.items.map((x: any) => x.id));
+    const twoHand = m.items.some((x: any) => x.slot === "MAIN_HAND" && x.inv === "TWOHWEAPON");
+    let have = 0, missing = 0, total = 0;
+    for (const r of set.rows) {
+      if (twoHand && /off.?hand|offhand|shield|held in/i.test(r.slot)) continue;
+      total++;
+      const ids = r.alts?.length ? r.alts : (r.entity?.t === "item" ? [r.entity.id] : []);
+      if (ids.some((id: number) => worn.has(id))) { have++; continue; }
+      missing++;
+      const src = r.sources?.[0];
+      if (!src || !["drop", "zonedrop"].includes(src.kind)) continue;
+      const toks = r.sources.flatMap((x: any) => x.tokens);
+      const zone = toks.find((t: any) => t.t === "zone");
+      if (!zone) continue;
+      const npc = toks.find((t: any) => t.t === "npc");
+      const e = gd.entities?.item?.[r.entity.id] || {};
+      if (!zones.has(zone.id)) zones.set(zone.id, { id: zone.id, name: gd.entities?.zone?.[zone.id]?.name || "Istanza", pieces: 0, members: {} });
+      const z = zones.get(zone.id);
+      z.pieces++;
+      (z.members[m.slug] ||= { name: m.name, cls: m.cls, items: [] }).items.push({
+        id: r.entity.id, name: e.name || "", icon: e.icon || null, quality: e.quality ?? null, slot: r.slot,
+        boss: npc ? (gd.entities?.npc?.[npc.id]?.name || null) : null, bossId: npc?.id ?? null,
+      });
+    }
+    people.push({ name: m.name, surname: m.surname, slug: m.slug, cls: m.cls, spec: m.spec, path: m.path, setName: set.name, have, total, missing });
+  }
+  const zoneList = [...zones.values()].map((z) => ({ ...z, members: Object.entries(z.members).map(([slug, v]: any) => ({ slug, ...v })).sort((a: any, b: any) => b.items.length - a.items.length) }))
+    .sort((a, b) => b.members.length - a.members.length || b.pieces - a.pieces);
+  const out = {
+    guild: { name: g.name, slug: g.slug, faction: g.faction?.type ?? null },
+    level: Math.min(60, max), rosterSize: (roster.members || []).length,
+    people: people.sort((a, b) => b.missing - a.missing), zones: zoneList, at: new Date().toISOString(),
+    hidden: infos.filter((x) => !x).length,
+  };
+  guildCache.set(key, { at: Date.now(), data: out });
+  return out;
+}
+
 // ---------- handler ----------
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
@@ -416,6 +516,14 @@ Deno.serve(async (req) => {
       if (!/^[\p{L}'-]{2,40}$/u.test(slug)) throw new HttpError(400, "Nome personaggio non valido");
       if (!["", "equipment", "specializations", "reputations", "professions", "statistics"].includes(part)) throw new HttpError(400, "Parte non valida");
       return json(await bnet(region, `/profile/wow/character/${encodeURIComponent(slug)}${part ? `/${part}` : ""}`));
+    }
+
+    if (action === "guild") {
+      const region = (u.searchParams.get("region") || "eu").toLowerCase();
+      const slug = (u.searchParams.get("slug") || "").toLowerCase();
+      if (!["eu", "us", "kr", "tw"].includes(region)) throw new HttpError(400, "Regione non valida");
+      if (!/^[\p{L}'-]{2,40}$/u.test(slug)) throw new HttpError(400, "Nome personaggio non valido");
+      return json(await getGuildPlan(region, slug));
     }
 
     if (action === "character") {
