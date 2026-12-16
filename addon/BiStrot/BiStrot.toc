@@ -4,6 +4,9 @@
 ## Author: dercas994
 ## Version: @VERSION@
 ## SavedVariables: BiStrotDB
+## AddonCompartmentFunc: BiStrot_Toggle
+## AddonCompartmentFuncOnEnter: BiStrot_OnEnter
+## AddonCompartmentFuncOnLeave: BiStrot_OnLeave
 ## IconTexture: Interface\Icons\INV_Misc_Food_15
 
 Data.lua

@@ -627,11 +627,67 @@ local function toggle()
   if frame:IsShown() then frame:Hide() else frame:Show() end
 end
 
+-- usata anche dal menu addon della minimappa (AddonCompartment nel .toc)
+function BiStrot_Toggle() toggle() end
+function BiStrot_OnEnter(_, btn)
+  GameTooltip:SetOwner(btn or UIParent, "ANCHOR_LEFT")
+  GameTooltip:AddLine("BiStrot")
+  GameTooltip:AddLine("Clic: apri/chiudi · trascina: sposta l'icona", 1, 1, 1)
+  GameTooltip:Show()
+end
+function BiStrot_OnLeave() GameTooltip:Hide() end
+
+-- ---------------------------------------------------------------- icona sulla minimappa
+local function minimapButton()
+  if not Minimap or BiStrotDB.hideIcon then return end
+  local b = CreateFrame("Button", "BiStrotMinimapButton", Minimap)
+  b:SetSize(32, 32)
+  b:SetFrameStrata("MEDIUM")
+  b:SetFrameLevel(8)
+  b:RegisterForClicks("AnyUp")
+  b:RegisterForDrag("LeftButton")
+  local icon = b:CreateTexture(nil, "BACKGROUND")
+  icon:SetTexture("Interface\\Icons\\INV_Misc_Food_15")
+  icon:SetSize(20, 20)
+  icon:SetPoint("CENTER", 0, 1)
+  local border = b:CreateTexture(nil, "OVERLAY")
+  border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+  border:SetSize(54, 54)
+  border:SetPoint("TOPLEFT")
+  b:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+  local function place()
+    local a = math.rad(BiStrotDB.iconAngle or 200)
+    local r = (Minimap:GetWidth() / 2) + 6
+    b:ClearAllPoints()
+    b:SetPoint("CENTER", Minimap, "CENTER", math.cos(a) * r, math.sin(a) * r)
+  end
+  place()
+  b:SetScript("OnClick", function() toggle() end)
+  b:SetScript("OnEnter", function(self) BiStrot_OnEnter(nil, self) end)
+  b:SetScript("OnLeave", BiStrot_OnLeave)
+  b:SetScript("OnDragStart", function(self)
+    self:SetScript("OnUpdate", function()
+      local mx, my = Minimap:GetCenter()
+      local cx, cy = GetCursorPosition()
+      local sc = Minimap:GetEffectiveScale()
+      BiStrotDB.iconAngle = math.deg(math.atan2(cy / sc - my, cx / sc - mx))
+      place()
+    end)
+  end)
+  b:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
+end
+
 SLASH_BISTROT1 = "/bistrot"
 SLASH_BISTROT2 = "/bis"
 SlashCmdList.BISTROT = function(arg)
   arg = (arg or ""):lower()
   if arg == "versione" or arg == "version" then msg("versione dei dati " .. tostring(DATA.version)); return end
+  if arg == "icona" then
+    BiStrotDB.hideIcon = not BiStrotDB.hideIcon
+    if BiStrotMinimapButton then BiStrotMinimapButton:SetShown(not BiStrotDB.hideIcon) elseif not BiStrotDB.hideIcon then minimapButton() end
+    msg(BiStrotDB.hideIcon and "icona della minimappa nascosta (/bis icona per rimetterla)." or "icona della minimappa visibile.")
+    return
+  end
   toggle()
   if arg == "talenti" then arg = "tal" end
   if arg == "bis" or arg == "craft" or arg == "cons" or arg == "tal" then curTab = arg; refresh() end
@@ -825,6 +881,7 @@ pcall(ev.RegisterEvent, ev, "ITEM_SEARCH_RESULTS_UPDATED")
 
 ev:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
   if event == "PLAYER_LOGIN" then
+    pcall(minimapButton)
     if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then C_ChatInfo.RegisterAddonMessagePrefix(PREFIX) end
     C_Timer.After(15, announce)
     if (DATA.version or 0) > 0 then
