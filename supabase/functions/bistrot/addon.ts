@@ -121,10 +121,35 @@ function consumablesOf(c: any) {
   return out;
 }
 
+// Famiglie di alternative: oggetti che una guida mette nella stessa cella ("Pick the cheapest: A, B, C").
+function familiesOf(all: any[]) {
+  const fam: number[][] = [];
+  for (const c of all) for (const sct of c?.sections || []) for (const b of sct.blocks || []) for (const r of b.table?.rows || []) for (const cell of r) {
+    const ids = itemIdsOf(cell);
+    if (ids.length >= 2) fam.push(ids);
+  }
+  return fam;
+}
+
+// Unisce le voci che sono alternative tra loro (stessa famiglia) e tutti i cibi in una voce sola.
+function mergeAlternatives(list: any[], fam: number[][]) {
+  const out: any[] = [];
+  const famOf = (ids: number[]) => fam.find((f) => ids.some((id) => f.includes(id)));
+  for (const e of list) {
+    const f = famOf(e.ids);
+    const food = /^(food|drink|food buff)/i.test(e.group);
+    const into = out.find((x) => (f && x.ids.some((id: number) => f.includes(id))) || (food && /^(food|drink|food buff)/i.test(x.group) && x.group.toLowerCase() === e.group.toLowerCase()));
+    if (into) into.ids = [...new Set([...into.ids, ...e.ids])];
+    else out.push({ ...e, ids: [...e.ids] });
+  }
+  return out;
+}
+
 export async function buildAddonData(sql: any) {
   const guides = await sql`select path, class, spec, variant, data, updated_at from bistrot.guides order by class, spec, variant nulls first`;
   const cons = new Map<string, any>();
   for (const r of await sql`select path, data, updated_at from bistrot.consumables`) cons.set(r.path, r);
+  const families = familiesOf([...cons.values()].map((r) => r.data));
   const items = new Map<number, any>();
   for (const r of await sql`select id, data from bistrot.items`) items.set(r.id, r.data);
   const quests = new Map<number, any>();
@@ -264,12 +289,12 @@ export async function buildAddonData(sql: any) {
     }
     const c = cons.get(g.path);
     if (c) newest = Math.max(newest, new Date(c.updated_at).getTime());
-    let consumables = c ? consumablesOf(c.data) : [];
+    let consumables = c ? mergeAlternatives(consumablesOf(c.data), families) : [];
     // guide Wowhead con soli incantamenti: lista della specializzazione più simile
     let consFrom: string | undefined;
     if (!consumables.length && CONS_FALLBACK[g.path]) {
       const f = cons.get(CONS_FALLBACK[g.path]);
-      if (f) { consumables = consumablesOf(f.data); consFrom = CONS_FALLBACK[g.path].replace(/\/bis-gear.*$/, ""); }
+      if (f) { consumables = mergeAlternatives(consumablesOf(f.data), families); consFrom = CONS_FALLBACK[g.path].replace(/\/bis-gear.*$/, ""); }
     }
     for (const x of consumables) if (x.name && !names[x.ids[0]]) names[x.ids[0]] = x.name;
     specs.push({ path: g.path, class: g.class, spec: g.spec, variant: g.variant || undefined, sets, rank, consumables, consFrom, npcs });
