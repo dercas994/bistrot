@@ -18,7 +18,7 @@
 // e le invia qui, dove vengono analizzate e salvate nello schema "bistrot".
 
 import postgres from "npm:postgres@3.4.5";
-import { instanceOf, RAID_RE } from "./wings.js";
+import { instanceOf, RAID_RE, wingMerges } from "./wings.js";
 import { diffGuides, dropItemsOf, isChallenge, parseConsumables, parseGuide, parseItemPage, parseQuest, parseStatPriority, parseTalentGuide, questIdsOf, tokenItemsOf } from "./parser.js";
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { max: 2, prepare: false });
@@ -424,13 +424,13 @@ async function getGuildPlan(region: string, slug: string) {
     if (!inst) return;
     const npc = toks.find((t: any) => t.t === "npc");
     const e = gd.entities?.item?.[row.entity.id] || {};
-    if (!zones.has(inst.key)) zones.set(inst.key, { id: inst.zoneId, name: inst.name, pieces: 0, optional: 0, members: {} });
+    if (!zones.has(inst.key)) zones.set(inst.key, { id: inst.zoneId, name: inst.name, base: inst.base, wing: inst.wing, pieces: 0, optional: 0, members: {} });
     const z = zones.get(inst.key);
     if (inst.zoneId && !z.id) z.id = inst.zoneId;
     if (extra.optional) z.optional++; else z.pieces++;
     (z.members[m.slug] ||= { name: m.name, cls: m.cls, items: [] }).items.push({
       id: row.entity.id, name: e.name || "", icon: e.icon || null, quality: e.quality ?? null, slot: row.slot,
-      boss: npc ? (gd.entities?.npc?.[npc.id]?.name || null) : null, bossId: npc?.id ?? null, ...extra,
+      boss: npc ? (gd.entities?.npc?.[npc.id]?.name || null) : null, bossId: npc?.id ?? null, anyWing: !inst.wing, ...extra,
     });
   };
   for (const m of infos) {
@@ -460,6 +460,15 @@ async function getGuildPlan(region: string, slug: string) {
       }
     }
     people.push({ name: m.name, surname: m.surname, slug: m.slug, cls: m.cls, spec: m.spec, path: m.path, setName: set.name, have, total, missing });
+  }
+  // drop di tutta l'istanza (cadono in ogni ala): accorpati all'ala che serve a più persone
+  for (const [from, to] of wingMerges(zones, (z: any) => Object.keys(z.members).length * 100 + z.pieces)) {
+    const src = zones.get(from), dst = zones.get(to);
+    dst.pieces += src.pieces; dst.optional += src.optional;
+    for (const [slug, m] of Object.entries(src.members) as any) {
+      if (dst.members[slug]) dst.members[slug].items.push(...m.items); else dst.members[slug] = m;
+    }
+    zones.delete(from);
   }
   const zoneList = [...zones.values()].map((z) => {
     const members = Object.entries(z.members).map(([slug, v]: any) => {

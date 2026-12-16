@@ -53,8 +53,24 @@ export function instanceOf(tokens, names) {
   if (wing && /^blackrock spire$/i.test(base)) { name = `${wing} Blackrock Spire`; wing = null; }
   else if (wing) name = `${base} ${wing}`;
   // chiave = nome: così "(Stratholme - Live)" senza link e [zone=2017] Live finiscono nella stessa tappa
-  return { key: name.toLowerCase(), name, zoneId: zone?.id ?? null };
+  return { key: name.toLowerCase(), name, base, wing: name !== base, zoneId: zone?.id ?? null };
 }
 
 // Raid: non sono un'alternativa "più facile" a un pezzo da dungeon.
 export const RAID_RE = /onyxia|molten core|blackwing|zul'?gurub|ahn'?qiraj|naxxramas|\braid\b/i;
+
+// Drop "di tutta l'istanza" (trash, drop casuali) che cadono in ogni ala: vanno accorpati
+// all'ala dove c'è già qualcosa da fare, invece di diventare una tappa a parte.
+// groups: Map chiave → { base, wing, ... }; score(g) = quanto conta (per scegliere l'ala).
+// Restituisce [[chiave generica, chiave dell'ala che la assorbe], ...]
+export function wingMerges(groups, score) {
+  const out = [];
+  for (const [k, g] of groups) {
+    if (g.wing || !g.base) continue;
+    const wings = [...groups.entries()].filter(([, x]) => x.wing && x.base === g.base);
+    if (!wings.length) continue;
+    wings.sort((a, b) => score(b[1]) - score(a[1]));
+    out.push([k, wings[0][0]]);
+  }
+  return out;
+}

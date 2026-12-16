@@ -1,4 +1,4 @@
-import { instanceOf, RAID_RE } from "./supabase/functions/bistrot/wings.js?v=36";
+import { instanceOf, RAID_RE, wingMerges } from "./supabase/functions/bistrot/wings.js?v=37";
 // BiStrot - logica del sito.
 // Legge il personaggio (Battle.net, tramite la Edge Function) e la lista BiS
 // (Wowhead, già salvata nel database) e costruisce il piano per completarla.
@@ -219,7 +219,7 @@ function buildPlan(rows) {
     if (rq && first !== "craft") {
       add(`quest:${rq.id}`, { type: "quest", quest: rq.id, title: rq.name, box: boxId }, { r });
     } else if ((first === "drop" || first === "zonedrop") && inst) {
-      add(`zone:${inst.key}`, { type: "zone", zone: inst.zoneId, title: inst.name }, { r, npc: first === "drop" ? npc?.id : null });
+      add(`zone:${inst.key}`, { type: "zone", zone: inst.zoneId, title: inst.name, base: inst.base, wing: inst.wing }, { r, npc: first === "drop" ? npc?.id : null, anyWing: !inst.wing });
     } else if (kinds.includes("quest") && all.some((t) => t.t === "quest")) {
       const q = all.find((t) => t.t === "quest");
       add(`quest:${q.id}`, { type: "quest", quest: q.id, title: ent("quest", q.id).name || "Quest" }, { r });
@@ -244,6 +244,13 @@ function buildPlan(rows) {
   }
   const ORDER = { zone: 0, quest: 1, questtext: 2, craft: 3, vendor: 4, drop: 5, rep: 6, other: 7 };
   const G = state.gains;
+  // drop di tutta Stratholme (o Dire Maul, Blackrock Spire): dentro l'ala che fai comunque
+  for (const [from, to] of wingMerges(new Map([...acts].filter(([k]) => k.startsWith("zone:"))), (x) => x.pieces.length)) {
+    const dst = acts.get(to);
+    dst.pieces.push(...acts.get(from).pieces);
+    if (!dst.zone) dst.zone = acts.get(from).zone;
+    acts.delete(from);
+  }
   for (const a of acts.values()) a.gain = G ? a.pieces.reduce((s, p) => s + Math.max(0, G[p.r.idx] || 0), 0) : null;
   return [...acts.values()].sort((a, b) =>
     (a.type === "other") - (b.type === "other") ||
@@ -347,7 +354,7 @@ function renderStep(a, i) {
     }
     body = `<p class="muted small">${a.zone ? entLink("zone", a.zone) : esc(a.title)} · ${plural(a.pieces.length, "pezzo", "pezzi")} in un'unica visita</p>` +
       [...byBoss.entries()].map(([k, ps]) => `<div class="sub">
-        <p class="sub-title">${k === "zona" ? "Drop casuale nell'istanza" : `Boss: ${entLink("npc", +k.slice(4))}`}</p>
+        <p class="sub-title">${k === "zona" ? (a.wing && ps.some((p) => p.anyWing) ? `Drop casuale da ${esc(a.base)} (cade in tutte le ali)` : "Drop casuale nell'istanza") : `Boss: ${entLink("npc", +k.slice(4))}`}</p>
         ${ps.map((p) => pieceRow(p)).join("")}</div>`).join("");
   } else if (a.type === "quest" && a.box) {
     body = `<p class="muted small">Ricompensa della catena: ${entLink("item", a.box)}, che contiene i pezzi qui sotto.</p>` +
@@ -1311,7 +1318,7 @@ function renderGuild() {
   const shared = g.zones.filter((z) => needers(z) >= 2);
   const solo = g.zones.filter((z) => needers(z) < 2);
   const optTag = (m) => (m.need === 0 ? ' <span class="gz-opt">(Opzionale)</span>' : "");
-  const itemHtml = (it) => `<span class="gz-item${it.optional ? " opt" : ""}">${it.icon ? `<img class="cur-ico" src="https://wow.zamimg.com/images/wow/icons/tiny/${esc(it.icon)}.gif" alt="" width="15" height="15">` : ""}${link("item", it.id, it.name, it.quality, true)}${it.boss ? ` <span class="muted small">· ${esc(it.boss)}</span>` : ""}${it.optional ? ` <span class="gz-opt">💡 opzionale${it.instead ? `, più facile di ${esc(it.instead)}` : ""}</span>` : ""}</span>`;
+  const itemHtml = (it) => `<span class="gz-item${it.optional ? " opt" : ""}">${it.icon ? `<img class="cur-ico" src="https://wow.zamimg.com/images/wow/icons/tiny/${esc(it.icon)}.gif" alt="" width="15" height="15">` : ""}${link("item", it.id, it.name, it.quality, true)}${it.boss ? ` <span class="muted small">· ${esc(it.boss)}</span>` : it.anyWing ? ` <span class="muted small">· drop casuale, in tutte le ali</span>` : ""}${it.optional ? ` <span class="gz-opt">💡 opzionale${it.instead ? `, più facile di ${esc(it.instead)}` : ""}</span>` : ""}</span>`;
   const zoneCard = (z, open) => `<details class="gz"${open ? " open" : ""}>
       <summary>
         <span class="gz-main"><b>${esc(z.name)}</b>
