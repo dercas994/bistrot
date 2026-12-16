@@ -735,12 +735,11 @@ end
 -- Flask 2 ore (resta da morto), elisir 1 ora (si perde morendo), pozioni/rune una per tentativo,
 -- olii e pietre 30 minuti, cibo prima di ogni tentativo.
 local RAIDS = {
-  { name = "Molten Core", bosses = 10, hours = 3 },
+  -- raid di WoW Forever (fase 1): boss dalle guide, durate indicative
+  { name = "Hyjal Summit", bosses = 13, hours = 3 },
+  { name = "Barrow Deeps", bosses = 8, hours = 1.5 },
   { name = "Onyxia's Lair", bosses = 1, hours = 0.5 },
-  { name = "Blackwing Lair", bosses = 8, hours = 3 },
-  { name = "Zul'Gurub", bosses = 10, hours = 2.5 },
-  { name = "Ruins of Ahn'Qiraj", bosses = 6, hours = 1.5 },
-  { name = "Raid generico", bosses = 6, hours = 2 },
+  { name = "Tutti e tre (settimana)", bosses = 22, hours = 5 },
 }
 local function raidPlan()
   BiStrotDB.raidPlan = BiStrotDB.raidPlan or { raid = 1, wipes = 3 }
