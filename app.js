@@ -1306,16 +1306,19 @@ function renderGuild() {
   const people = g.people || [];
   const color = (cls) => CLASS_COLOR[cls] || "var(--gold)";
   const nameChip = (p, extra = "") => `<span class="gm" style="--cc:${color(p.cls)}">${esc(p.name)}${extra}</span>`;
-  const shared = g.zones.filter((z) => z.members.length >= 2);
-  const solo = g.zones.filter((z) => z.members.length < 2);
+  const needers = (z) => z.needers ?? z.members.length;
+  const shared = g.zones.filter((z) => needers(z) >= 2);
+  const solo = g.zones.filter((z) => needers(z) < 2);
+  const optTag = (m) => (m.need === 0 ? ' <span class="gz-opt">(Opzionale)</span>' : "");
+  const itemHtml = (it) => `<span class="gz-item${it.optional ? " opt" : ""}">${it.icon ? `<img class="cur-ico" src="https://wow.zamimg.com/images/wow/icons/tiny/${esc(it.icon)}.gif" alt="" width="15" height="15">` : ""}${link("item", it.id, it.name, it.quality, true)}${it.boss ? ` <span class="muted small">· ${esc(it.boss)}</span>` : ""}${it.optional ? ` <span class="gz-opt">💡 opzionale${it.instead ? `, più facile di ${esc(it.instead)}` : ""}</span>` : ""}</span>`;
   const zoneCard = (z, open) => `<details class="gz"${open ? " open" : ""}>
       <summary>
         <span class="gz-main"><b>${esc(z.name)}</b>
-          <span class="muted small">${plural(z.members.length, "persona", "persone")} · ${plural(z.pieces, "pezzo", "pezzi")}</span></span>
-        <span class="gz-who">${z.members.map((m) => nameChip(m, ` <b>${m.items.length}</b>`)).join("")}</span>
+          <span class="muted small">${plural(needers(z), "persona", "persone")} · ${plural(z.pieces, "pezzo", "pezzi")}${z.optional ? ` · ${z.optional} opzional${z.optional === 1 ? "e" : "i"}` : ""}</span></span>
+        <span class="gz-who">${z.members.map((m) => m.need === 0 ? `<span class="gm opt" style="--cc:${color(m.cls)}">${esc(m.name)} <i>(Opzionale)</i></span>` : nameChip(m, ` <b>${m.need ?? m.items.length}</b>`)).join("")}</span>
       </summary>
-      <div class="gz-body">${z.members.map((m) => `<div class="gz-member"><div class="gz-mname" style="color:${color(m.cls)}">${esc(m.name)}</div>
-        <div class="gz-items">${m.items.map((it) => `<span class="gz-item">${it.icon ? `<img class="cur-ico" src="https://wow.zamimg.com/images/wow/icons/tiny/${esc(it.icon)}.gif" alt="" width="15" height="15">` : ""}${link("item", it.id, it.name, it.quality, true)}${it.boss ? ` <span class="muted small">· ${esc(it.boss)}</span>` : ""}</span>`).join("")}</div></div>`).join("")}
+      <div class="gz-body">${z.members.map((m) => `<div class="gz-member"><div class="gz-mname" style="color:${color(m.cls)}">${esc(m.name)}${optTag(m)}</div>
+        <div class="gz-items">${m.items.map(itemHtml).join("")}</div></div>`).join("")}
       </div></details>`;
   const when = new Date(g.at).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
   el.innerHTML = `<section class="card"><div class="ov-head"><div><p class="kind">👥 Gilda</p><h2>${esc(g.guild.name)}</h2>
@@ -1326,7 +1329,7 @@ function renderGuild() {
         <span class="gp-bis">BiS ${p.have}/${p.total}</span></button>`).join("")}</div>
       <p class="meta">Tocca un nome per aprire il suo menù BiS. Liste: la Pre-Raid della specializzazione di ognuno (dedotta dai talenti).</p></section>
     <section class="card"><h2>Istanze da fare insieme</h2>
-      <p class="muted small">Prima quelle dove servono pezzi a più persone.</p>
+      <p class="muted small">Prima quelle dove servono pezzi a più persone. <b>(Opzionale)</b> = chi lì può prendere un'alternativa più facile a un suo pezzo difficile (reputazione alta, drop raro o casuale).</p>
       ${shared.length ? `<div class="gzones">${shared.map((z, i) => zoneCard(z, i === 0)).join("")}</div>` : `<p>Nessuna istanza serve a più di una persona in questo momento.</p>`}
       ${solo.length ? `<details class="catalog"><summary>Istanze che servono a una persona sola (${solo.length})</summary><div class="gzones">${solo.map((z) => zoneCard(z, false)).join("")}</div></details>` : ""}
     </section>`;

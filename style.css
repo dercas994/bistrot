@@ -476,3 +476,8 @@ tr.e-skip td, tr.e-na td { opacity: .55; }
 .switch input { width: 20px; height: 20px; accent-color: var(--green); flex: none; margin-top: 1px; }
 .switch b { color: var(--green); }
 .tile-easy { position: absolute; bottom: 4px; right: 5px; font-size: .75rem; }
+
+.gz-opt { color: #9fd39a; font-size: .8rem; font-style: italic; }
+.gm.opt { opacity: .75; border-style: dashed; }
+.gm.opt i { font-weight: 400; font-size: .78rem; }
+.gz-item.opt { opacity: .9; }

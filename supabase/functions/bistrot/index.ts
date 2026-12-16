@@ -333,6 +333,49 @@ async function pool<T, R>(items: T[], n: number, fn: (x: T) => Promise<R>): Prom
   return out;
 }
 
+
+// ---------- pezzi difficili (per la gilda) ----------
+const SLOT_RULES: [RegExp, string][] = [
+  [/ranged|wand|idol|libram|totem|relic|\bbows?\b|\bguns?\b|crossbow|thrown/i, "RANGED"],
+  [/off.?hand|offhand|shield|held in/i, "OFF_HAND"],
+  [/main.?hand|weapon|two.?hand|^2h|^1h|staff|mace|sword|dagger|polearm|axe|fist/i, "MAIN_HAND"],
+  [/head|helm/i, "HEAD"], [/neck|amulet/i, "NECK"], [/shoulder/i, "SHOULDER"], [/back|cloak|cape/i, "BACK"],
+  [/chest|robe/i, "CHEST"], [/wrist|bracer/i, "WRIST"], [/hands?$|glove/i, "HANDS"], [/waist|belt/i, "WAIST"],
+  [/legs?$|pants/i, "LEGS"], [/feet|boots?/i, "FEET"], [/ring|finger/i, "FINGER"], [/trinket/i, "TRINKET"],
+];
+const slotKeyOf = (label: string) => { for (const [re, k] of SLOT_RULES) if (re.test(label || "")) return k; return null; };
+const rankOrder = (r: string) => (/^bis/i.test(r) ? 0 : /great/i.test(r) ? 1 : /good/i.test(r) ? 2 : 3);
+
+// Senza le reputazioni di ognuno: difficili sono drop casuali, drop sotto il 5%, PvP, Black Market e reputazioni Revered/Exalted.
+function isHardRow(r: any, dropPct: Map<number, number>) {
+  const first = r.sources?.[0]?.kind;
+  const text = (r.sources || []).flatMap((x: any) => x.tokens).filter((t: any) => t.t === "text").map((t: any) => t.v).join(" ").toLowerCase();
+  if (["pvp", "blackmarket", "zonedrop"].includes(first)) return true;
+  if (first === "reputation" && /revered|exalted/.test(text)) return true;
+  if (/world drop|world boe|\bboe\b/.test(text)) return true;
+  const pct = r.entity?.t === "item" ? dropPct.get(r.entity.id) : undefined;
+  return first === "drop" && typeof pct === "number" && pct < 5;
+}
+
+// Alternativa facile da dungeon: dalle classifiche per slot, la migliore che cade da un boss preciso.
+function easyDropAlt(gd: any, r: any, taken: Set<number>, dropPct: Map<number, number>) {
+  const key = slotKeyOf(r.slot);
+  if (!key) return null;
+  const cand: any[] = [];
+  for (const g of gd.rankings || []) {
+    if (slotKeyOf(g.group) !== key) continue;
+    for (const x of g.items) {
+      if (x.entity?.t !== "item" || taken.has(x.entity.id) || x.entity.id === r.entity?.id) continue;
+      if (x.sources?.[0]?.kind !== "drop" || isHardRow(x, dropPct)) continue;
+      const toks = x.sources.flatMap((s: any) => s.tokens);
+      if (!toks.some((t: any) => t.t === "zone")) continue;
+      cand.push(x);
+    }
+  }
+  cand.sort((a, b) => rankOrder(a.rank) - rankOrder(b.rank));
+  return cand[0] || null;
+}
+
 async function getGuildPlan(region: string, slug: string) {
   const p = await bnet(region, `/profile/wow/character/${encodeURIComponent(slug)}`);
   const g = p.guild;
@@ -368,8 +411,24 @@ async function getGuildPlan(region: string, slug: string) {
   const data: Record<string, any> = {};
   if (paths.length) for (const r of await sql`select path, data from bistrot.guides where path = any(${paths})`) data[r.path] = r.data;
 
+  const dropPct = new Map<number, number>();
+  for (const r of await sql`select id, (data->>'dropPct')::float as p from bistrot.items where data ? 'dropPct'`) dropPct.set(r.id, r.p);
   const zones = new Map<number, any>();
   const people: any[] = [];
+  const addToZone = (gd: any, m: any, row: any, extra: any) => {
+    const toks = row.sources.flatMap((x: any) => x.tokens);
+    const zone = toks.find((t: any) => t.t === "zone");
+    if (!zone) return;
+    const npc = toks.find((t: any) => t.t === "npc");
+    const e = gd.entities?.item?.[row.entity.id] || {};
+    if (!zones.has(zone.id)) zones.set(zone.id, { id: zone.id, name: gd.entities?.zone?.[zone.id]?.name || "Istanza", pieces: 0, optional: 0, members: {} });
+    const z = zones.get(zone.id);
+    if (extra.optional) z.optional++; else z.pieces++;
+    (z.members[m.slug] ||= { name: m.name, cls: m.cls, items: [] }).items.push({
+      id: row.entity.id, name: e.name || "", icon: e.icon || null, quality: e.quality ?? null, slot: row.slot,
+      boss: npc ? (gd.entities?.npc?.[npc.id]?.name || null) : null, bossId: npc?.id ?? null, ...extra,
+    });
+  };
   for (const m of infos) {
     if (!m) continue;
     const gd = m.path ? data[m.path] : null;
@@ -385,24 +444,27 @@ async function getGuildPlan(region: string, slug: string) {
       if (ids.some((id: number) => worn.has(id))) { have++; continue; }
       missing++;
       const src = r.sources?.[0];
-      if (!src || !["drop", "zonedrop"].includes(src.kind)) continue;
-      const toks = r.sources.flatMap((x: any) => x.tokens);
-      const zone = toks.find((t: any) => t.t === "zone");
-      if (!zone) continue;
-      const npc = toks.find((t: any) => t.t === "npc");
-      const e = gd.entities?.item?.[r.entity.id] || {};
-      if (!zones.has(zone.id)) zones.set(zone.id, { id: zone.id, name: gd.entities?.zone?.[zone.id]?.name || "Istanza", pieces: 0, members: {} });
-      const z = zones.get(zone.id);
-      z.pieces++;
-      (z.members[m.slug] ||= { name: m.name, cls: m.cls, items: [] }).items.push({
-        id: r.entity.id, name: e.name || "", icon: e.icon || null, quality: e.quality ?? null, slot: r.slot,
-        boss: npc ? (gd.entities?.npc?.[npc.id]?.name || null) : null, bossId: npc?.id ?? null,
-      });
+      if (src && src.kind === "drop") addToZone(gd, m, r, {});
+      // pezzo difficile: proponi un'alternativa da dungeon, segnata come opzionale
+      if (r.entity?.t === "item" && isHardRow(r, dropPct)) {
+        const taken = new Set<number>(set.rows.filter((x: any) => x.entity?.t === "item").map((x: any) => x.entity.id));
+        const alt = easyDropAlt(gd, r, taken, dropPct);
+        if (alt && !worn.has(alt.entity.id)) {
+          const bisName = gd.entities?.item?.[r.entity.id]?.name || "";
+          addToZone(gd, m, alt, { optional: true, instead: bisName, rank: alt.rank });
+        }
+      }
     }
     people.push({ name: m.name, surname: m.surname, slug: m.slug, cls: m.cls, spec: m.spec, path: m.path, setName: set.name, have, total, missing });
   }
-  const zoneList = [...zones.values()].map((z) => ({ ...z, members: Object.entries(z.members).map(([slug, v]: any) => ({ slug, ...v })).sort((a: any, b: any) => b.items.length - a.items.length) }))
-    .sort((a, b) => b.members.length - a.members.length || b.pieces - a.pieces);
+  const zoneList = [...zones.values()].map((z) => {
+    const members = Object.entries(z.members).map(([slug, v]: any) => {
+      const items = v.items.sort((a: any, b: any) => (a.optional ? 1 : 0) - (b.optional ? 1 : 0));
+      return { slug, ...v, items, need: items.filter((i: any) => !i.optional).length };
+    }).sort((a: any, b: any) => b.need - a.need || b.items.length - a.items.length);
+    return { ...z, members, needers: members.filter((x: any) => x.need > 0).length };
+  }).filter((z) => z.needers > 0 || z.optional > 0)
+    .sort((a, b) => b.needers - a.needers || b.pieces - a.pieces || b.optional - a.optional);
   const out = {
     guild: { name: g.name, slug: g.slug, faction: g.faction?.type ?? null },
     level: Math.min(60, max), rosterSize: (roster.members || []).length,
