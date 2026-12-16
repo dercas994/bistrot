@@ -1388,11 +1388,16 @@ function easyAlternative(row, key, setRows) {
   for (const id of taken) cand.delete(id);
   const bisStats = ent("item", row.entity.id).stats;
   const bisScore = w && bisStats ? scoreStats(bisStats, w) : null;
-  const list = [...cand.values()].filter((x) => !difficulty(x)).map((x) => {
-    const st = ent("item", x.entity.id).stats;
-    const sc = w && st ? scoreStats(st, w) : null;
-    return { ...x, score: sc, pct: bisScore && sc !== null ? Math.round((sc / bisScore) * 100) : null };
-  });
+  const EASY_KINDS = new Set(["drop", "quest", "craft", "vendor", "token", "reputation"]);
+  const list = [...cand.values()]
+    .filter((x) => EASY_KINDS.has(x.sources?.[0]?.kind) && !difficulty(x))
+    .map((x) => {
+      const st = ent("item", x.entity.id).stats;
+      const sc = w && st ? scoreStats(st, w) : null;
+      return { ...x, score: sc, pct: bisScore && sc !== null ? Math.round((sc / bisScore) * 100) : null };
+    })
+    // oltre il 100% del BiS di solito è roba di una fase successiva (raid, contenuti nuovi): non è "più facile"
+    .filter((x) => x.pct === null || x.pct <= 100);
   list.sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || RANK_ORDER(a.rank) - RANK_ORDER(b.rank));
   return list[0] || null;
 }
