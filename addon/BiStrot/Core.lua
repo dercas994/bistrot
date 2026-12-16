@@ -176,12 +176,6 @@ local function analyse(spec, set)
       end
     end
     if row.slot == "OFF_HAND" and twoHand and status ~= "ok" then status = "skip" end
-    -- già preso ma non indossato (in borsa o in banca): non serve più andarlo a cercare
-    if status == "missing" or status == "close" then
-      local n = itemCount(row.id)
-      for _, a in ipairs(row.alts or {}) do n = n + itemCount(a) end
-      if n > 0 then status = "bag" end
-    end
     out[#out + 1] = { row = row, status = status, current = current }
   end
   return out
@@ -301,7 +295,7 @@ local function craftRows()
   local out = {}
   if not set then return out end
   for _, r in ipairs(analyse(spec, set)) do
-    if r.row.craft and (r.status == "missing" or r.status == "close") then out[#out + 1] = r.row end
+    if r.row.craft and r.status ~= "ok" then out[#out + 1] = r.row end
   end
   return out
 end
@@ -685,9 +679,6 @@ local function fillGear(spec, set)
       rows[#rows + 1] = { h = 34, title = slot .. ": non serve, usi un'arma a due mani", titleColor = COL.muted }
     elseif r.status == "ok" then
       rows[#rows + 1] = { item = r.row.id, icon = r.row.id, title = nameOf(r.row.id), sub = slot, right = "BiS", rightColor = COL.ok, mark = COL.ok }
-    elseif r.status == "bag" then
-      rows[#rows + 1] = { item = r.row.id, icon = r.row.id, title = nameOf(r.row.id), sub = slot .. "  ·  ce l'hai in borsa o in banca: indossalo!",
-        right = "in borsa", rightColor = COL.gold, mark = COL.gold }
     else
       local src = r.row.src
       rows[#rows + 1] = pieceRow({ r = r, boss = src and src.b }, src and src.n or nil)
