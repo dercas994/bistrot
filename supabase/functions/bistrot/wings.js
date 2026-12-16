@@ -55,3 +55,6 @@ export function instanceOf(tokens, names) {
   // chiave = nome: così "(Stratholme - Live)" senza link e [zone=2017] Live finiscono nella stessa tappa
   return { key: name.toLowerCase(), name, zoneId: zone?.id ?? null };
 }
+
+// Raid: non sono un'alternativa "più facile" a un pezzo da dungeon.
+export const RAID_RE = /onyxia|molten core|blackwing|zul'?gurub|ahn'?qiraj|naxxramas|\braid\b/i;

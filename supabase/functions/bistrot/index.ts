@@ -18,7 +18,7 @@
 // e le invia qui, dove vengono analizzate e salvate nello schema "bistrot".
 
 import postgres from "npm:postgres@3.4.5";
-import { instanceOf } from "./wings.js";
+import { instanceOf, RAID_RE } from "./wings.js";
 import { diffGuides, dropItemsOf, isChallenge, parseConsumables, parseGuide, parseItemPage, parseQuest, parseStatPriority, parseTalentGuide, questIdsOf, tokenItemsOf } from "./parser.js";
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { max: 2, prepare: false });
@@ -369,7 +369,9 @@ function easyDropAlt(gd: any, r: any, taken: Set<number>, dropPct: Map<number, n
       if (x.entity?.t !== "item" || taken.has(x.entity.id) || x.entity.id === r.entity?.id) continue;
       if (x.sources?.[0]?.kind !== "drop" || isHardRow(x, dropPct)) continue;
       const toks = x.sources.flatMap((s: any) => s.tokens);
-      if (!instanceOf(toks, { zone: (id: number) => gd.entities?.zone?.[id]?.name, npc: (id: number) => gd.entities?.npc?.[id]?.name })) continue;
+      const inst = instanceOf(toks, { zone: (id: number) => gd.entities?.zone?.[id]?.name, npc: (id: number) => gd.entities?.npc?.[id]?.name });
+      const txt = toks.filter((t: any) => t.t === "text").map((t: any) => t.v).join(" ");
+      if (!inst || RAID_RE.test(inst.name) || RAID_RE.test(txt)) continue;
       cand.push(x);
     }
   }

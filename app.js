@@ -1,4 +1,4 @@
-import { instanceOf } from "./supabase/functions/bistrot/wings.js?v=35";
+import { instanceOf, RAID_RE } from "./supabase/functions/bistrot/wings.js?v=36";
 // BiStrot - logica del sito.
 // Legge il personaggio (Battle.net, tramite la Edge Function) e la lista BiS
 // (Wowhead, già salvata nel database) e costruisce il piano per completarla.
@@ -1395,6 +1395,11 @@ function easyAlternative(row, key, setRows) {
   const EASY_KINDS = new Set(["drop", "quest", "craft", "vendor", "token", "reputation"]);
   const list = [...cand.values()]
     .filter((x) => EASY_KINDS.has(x.sources?.[0]?.kind) && !difficulty(x))
+    .filter((x) => {
+      const toks = x.sources.flatMap((s) => s.tokens);
+      const inst = instanceOf(toks, { zone: (id) => ent("zone", id).name, npc: (id) => ent("npc", id).name });
+      return !RAID_RE.test(inst?.name || "") && !RAID_RE.test(toks.filter((t) => t.t === "text").map((t) => t.v).join(" "));
+    })
     .map((x) => {
       const st = ent("item", x.entity.id).stats;
       const sc = w && st ? scoreStats(st, w) : null;
