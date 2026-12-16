@@ -376,6 +376,7 @@ const SLOT_RULES: [RegExp, string][] = [
   [/legs?$|pants/i, "LEGS"], [/feet|boots?/i, "FEET"], [/ring|finger/i, "FINGER"], [/trinket/i, "TRINKET"],
 ];
 const slotKeyOf = (label: string) => { for (const [re, k] of SLOT_RULES) if (re.test(label || "")) return k; return null; };
+const LOW_SET = /pre.?(raid|bis)|budget|low|effort|realistic|approachable|cheap/i;
 const rankOrder = (r: string) => (/^bis/i.test(r) ? 0 : /great/i.test(r) ? 1 : /good/i.test(r) ? 2 : 3);
 
 // Senza le reputazioni di ognuno: difficili sono drop casuali, drop sotto il 5%, PvP, Black Market e reputazioni Revered/Exalted.
@@ -503,6 +504,13 @@ async function getGuildPlan(region: string, slug: string) {
       total++;
       const ids = r.alts?.length ? r.alts : (r.entity?.t === "item" ? [r.entity.id] : []);
       if (ids.some((id: number) => worn.has(id))) { have++; continue; }
+      // hai di meglio: indossa il pezzo di una lista superiore nella stessa posizione
+      if (LOW_SET.test(set.name)) {
+        const k = slotKeyOf(r.slot);
+        const better = gd.sets.some((s2: any) => s2 !== set && !LOW_SET.test(s2.name) && s2.rows.some((r2: any) =>
+          slotKeyOf(r2.slot) === k && (r2.alts?.length ? r2.alts : [r2.entity?.id]).some((id: number) => worn.has(id))));
+        if (better) { have++; continue; }
+      }
       missing++;
       const src = r.sources?.[0];
       if (src && src.kind === "drop") addToZone(gd, m, r, {});
