@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=42">
+  <link rel="stylesheet" href="style.css?v=43">
   <script>const whTooltips = { colorLinks: true, iconizeLinks: true, renameLinks: false, iconSize: "small" };</script>
   <script src="https://wow.zamimg.com/js/tooltips.js" defer></script>
 </head>
@@ -24,11 +24,33 @@
         <h1>BiStrot</h1>
         <p class="tagline">Il menù BiS del tuo personaggio · WoW Forever</p>
       </div>
-      <button id="openUpdater" class="ghost" type="button">Aggiorna i BiS</button>
+      <div class="head-btns">
+        <button id="openAddon" class="ghost" type="button">Addon in gioco</button>
+        <button id="openUpdater" class="ghost" type="button">Aggiorna i BiS</button>
+      </div>
     </div>
     <p id="freshness" class="freshness"></p>
   </header>
 
+  <dialog id="addonDlg">
+    <form method="dialog"><button class="close" aria-label="Chiudi">×</button></form>
+    <h2>BiStrot in gioco</h2>
+    <p>Un addon per WoW Forever con i dati di BiStrot dentro, per tutte le classi e specializzazioni:</p>
+    <ul class="addon-feats">
+      <li><b>Consumabili</b>: controlla borse e banca e ti dice cosa ti manca per il raid (e te lo ricorda quando entri in raid).</li>
+      <li><b>BiS</b>: il tuo set rispetto alla lista, letto da quello che indossi; nel tooltip degli oggetti vedi se sono BiS o buone alternative.</li>
+      <li><b>Craft e asta</b>: per i BiS da craftare, quanto costano i materiali in casa d'aste e se conviene comprare il pezzo finito (usa anche Auctionator se ce l'hai).</li>
+      <li><b>Avviso di versione</b>: se qualcuno della gilda ha dati più nuovi, l'addon te lo dice.</li>
+    </ul>
+    <p id="addonVer" class="muted small"></p>
+    <p><button id="addonDownload" type="button">Scarica l'addon</button></p>
+    <ol class="addon-steps">
+      <li>Estrai lo zip in <code>World of Warcraft\_forever_\Interface\AddOns</code> (deve risultare la cartella <code>AddOns\BiStrot</code>).</li>
+      <li>In gioco: <code>/bistrot</code> (o <code>/bis</code>) apre la finestra. Con i pulsanti <i>Spec</i> e <i>Lista</i> cambi specializzazione o lista.</li>
+      <li>Per aggiornare i dati: riscarica lo zip da qui (ogni "Aggiorna i BiS" lo rigenera) e fai <code>/reload</code>.</li>
+    </ol>
+    <p class="muted small">Prima versione: se vedi errori, installa BugSack e mandami il testo dell'errore.</p>
+  </dialog>
   <dialog id="updater">
     <form method="dialog" class="close"><button aria-label="Chiudi">✕</button></form>
     <h2>Aggiorna i BiS da Wowhead</h2>
@@ -110,6 +132,6 @@
     <p>BiStrot è un progetto personale, non affiliato a Blizzard né a Wowhead. Dati BiS: <a href="https://www.wowhead.com/forever" target="_blank" rel="noopener">Wowhead</a>.</p>
   </footer>
 
-  <script src="app.js?v=42" type="module"></script>
+  <script src="app.js?v=43" type="module"></script>
 </body>
 </html>

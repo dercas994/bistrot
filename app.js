@@ -1,4 +1,4 @@
-import { instanceOf, RAID_RE, wingMerges } from "./supabase/functions/bistrot/wings.js?v=42";
+import { instanceOf, RAID_RE, wingMerges } from "./supabase/functions/bistrot/wings.js?v=43";
 // BiStrot - logica del sito.
 // Legge il personaggio (Battle.net, tramite la Edge Function) e la lista BiS
 // (Wowhead, già salvata nel database) e costruisce il piano per completarla.
@@ -865,6 +865,57 @@ async function trackUpdate() {
 }
 
 $("#openUpdater").addEventListener("click", openUpdater);
+
+// ---------------- addon in gioco ----------------
+// Lo zip si costruisce qui: codice dell'addon dal sito + Data.lua sempre aggiornato dal server.
+function loadScript(src) {
+  return new Promise((res, rej) => {
+    const s = document.createElement("script");
+    s.src = src; s.onload = res; s.onerror = () => rej(new Error("Non riesco a caricare " + src));
+    document.head.appendChild(s);
+  });
+}
+const fmtVer = (v) => { const m = String(v).match(/^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)$/); return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}:${m[5]} UTC` : String(v); };
+async function openAddon() {
+  $("#addonDlg").showModal();
+  $("#addonVer").textContent = "Controllo la versione dei dati…";
+  try {
+    const v = await api({ action: "addon-version" });
+    $("#addonVer").textContent = `Dati attuali: versione ${v.version} (${fmtVer(v.version)}).`;
+  } catch (e) { $("#addonVer").textContent = ""; }
+}
+async function downloadAddon() {
+  const b = $("#addonDownload");
+  b.disabled = true; b.textContent = "Preparo lo zip…";
+  try {
+    if (!window.JSZip) await loadScript("https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js");
+    const base = "addon/BiStrot/";
+    const [toc, core, data] = await Promise.all([
+      fetch(base + "BiStrot.toc", { cache: "no-cache" }).then((r) => r.text()),
+      fetch(base + "Core.lua", { cache: "no-cache" }).then((r) => r.text()),
+      fetch(`${API}?action=addon-data`, { cache: "no-cache" }).then((r) => { if (!r.ok) throw new Error("Dati non disponibili"); return r.text(); }),
+    ]);
+    const ver = (data.match(/version=(\d+)/) || [])[1] || "0";
+    const zip = new JSZip();
+    const f = zip.folder("BiStrot");
+    f.file("BiStrot.toc", toc.replace("@VERSION@", ver));
+    f.file("Core.lua", core);
+    f.file("Data.lua", data);
+    const blob = await zip.generateAsync({ type: "blob" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `BiStrot-${ver}.zip`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    b.textContent = "Scaricato ✓";
+  } catch (e) {
+    b.textContent = "Errore: " + e.message;
+  } finally {
+    setTimeout(() => { b.disabled = false; b.textContent = "Scarica l'addon"; }, 3000);
+  }
+}
+$("#openAddon").addEventListener("click", openAddon);
+$("#addonDownload").addEventListener("click", downloadAddon);
 showFreshness();
 
 // ---------------- reputazioni ----------------

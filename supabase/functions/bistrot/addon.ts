@@ -61,8 +61,7 @@ function consumablesOf(c: any) {
       const ids = [...new Set((toks || []).filter((t: any) => t.t === "item").map((t: any) => t.id))];
       if (!ids.length) continue;
       const name = c.entities?.item?.[ids[0]]?.name || "";
-      const spellish = (toks || []).some((t: any) => t.t === "spell");
-      if (!out.some((x) => x.ids[0] === ids[0])) out.push({ name, ids, group: s.title || "", buff: spellish || undefined });
+      if (!out.some((x) => x.ids[0] === ids[0])) out.push({ name, ids, group: s.title || "" });
     }
   }
   return out;

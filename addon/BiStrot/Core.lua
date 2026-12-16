@@ -267,9 +267,7 @@ local function textCons(spec)
     local n = 0
     for _, id in ipairs(c.ids) do n = n + itemCount(id) end
     local name = itemName(c.ids[1])
-    if c.buff and n == 0 then
-      line(t, GREY .. "  •  " .. name .. " (buff)|r")
-    elseif n > 0 then
+    if n > 0 then
       line(t, GREEN .. "  ✓  " .. name .. "|r  ×" .. n)
     else
       missing = missing + 1

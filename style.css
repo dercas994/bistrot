@@ -488,3 +488,8 @@ tr.e-skip td, tr.e-na td { opacity: .55; }
 .promoted { margin: 6px 0 0; font-size: .86rem; color: var(--green); }
 .promoted b { color: var(--cream); }
 .linkish { background: none; border: 0; padding: 0; color: var(--gold); text-decoration: underline; cursor: pointer; font: inherit; }
+
+.head-btns { display: flex; gap: 8px; margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
+.addon-feats, .addon-steps { padding-left: 20px; font-size: .9rem; }
+.addon-feats li, .addon-steps li { margin: 5px 0; }
+#addonDlg code { background: #00000055; padding: 1px 5px; border-radius: 4px; font-size: .85em; }
