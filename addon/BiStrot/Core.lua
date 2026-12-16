@@ -1127,11 +1127,15 @@ local function minimapButton()
       x, y = x * (w + 6), y * (h + 6)
     end
     b:ClearAllPoints()
-    b:SetPoint("CENTER", Minimap, "CENTER", x, y)
+    if Minimap:IsVisible() and (Minimap:GetWidth() or 0) > 20 then
+      b:SetPoint("CENTER", Minimap, "CENTER", x, y)
+    else
+      -- minimappa sostituita da un'altra interfaccia: angolo in alto a destra, dove di solito sta la mappa
+      b:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -230, -30)
+    end
   end
-  b:SetShown(Minimap:IsShown())
-  Minimap:HookScript("OnShow", function() if not BiStrotDB.hideIcon then b:Show() end end)
-  Minimap:HookScript("OnHide", function() b:Hide() end)
+  C_Timer.After(5, place)
+  b:Show()
   Minimap:HookScript("OnSizeChanged", function() place() end)
   place()
   b:SetScript("OnClick", function() toggle() end)
@@ -1158,6 +1162,21 @@ function BiStrot_Slash(arg)
     if not frame:IsShown() then frame:Show() end
     for _, b in ipairs(frame.main.pool or {}) do if b:IsShown() then n = n + 1; first = first or b.title:GetText() end end
     msg(("debug: righe %d, prima riga: %s, area %dx%d"):format(n, tostring(first), frame.main:GetWidth() or 0, frame.main:GetHeight() or 0))
+    return
+  end
+  if arg == "icona?" then
+    local LS = _G.LibStub
+    local DBI = LS and LS("LibDBIcon-1.0", true)
+    local btn = DBI and DBI.GetMinimapButton and DBI:GetMinimapButton("BiStrot")
+    local own = _G.BiStrotMinimapButton
+    local function where(f)
+      if not f then return "no" end
+      local x, y = f:GetCenter()
+      return (f:IsVisible() and "visibile" or "nascosta") .. (x and (" @" .. math.floor(x) .. "," .. math.floor(y)) or "") .. " padre " .. tostring(f:GetParent() and f:GetParent():GetName())
+    end
+    msg("LibStub " .. tostring(LS ~= nil) .. ", LibDataBroker " .. tostring(LS and LS("LibDataBroker-1.1", true) ~= nil) .. ", LibDBIcon " .. tostring(DBI ~= nil))
+    msg("icona LibDBIcon: " .. where(btn) .. " · icona propria: " .. where(own))
+    msg("Minimap: " .. (Minimap and ((Minimap:IsVisible() and "visibile " or "nascosta ") .. math.floor(Minimap:GetWidth() or 0) .. "x" .. math.floor(Minimap:GetHeight() or 0) .. " forma " .. tostring(GetMinimapShape and GetMinimapShape())) or "assente") .. " · nascondi=" .. tostring(BiStrotDB.hideIcon))
     return
   end
   if arg == "icona" then
@@ -1351,9 +1370,16 @@ pcall(ev.RegisterEvent, ev, "ITEM_SEARCH_RESULTS_UPDATED")
 
 ev:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
   if event == "PLAYER_LOGIN" then
-    local okLdb, hasLdb = pcall(registerLDB)
+    local okLdb, hasLdb, dbi = pcall(registerLDB)
     local okIcon, errIcon = true, nil
-    if not (okLdb and hasLdb) then okIcon, errIcon = pcall(minimapButton) end
+    if not (okLdb and hasLdb) then okIcon, errIcon = pcall(minimapButton)
+    else
+      -- se l'interfaccia non mostra l'icona LibDBIcon, metto anche la mia
+      C_Timer.After(3, function()
+        local btn = dbi and dbi.GetMinimapButton and dbi:GetMinimapButton("BiStrot")
+        if not BiStrotDB.hideIcon and not (btn and btn:IsVisible()) and not BiStrotMinimapButton then pcall(minimapButton) end
+      end)
+    end
     if not okIcon then msg("icona della minimappa non disponibile: " .. tostring(errIcon)) end
     msg("pronto (dati " .. tostring(DATA.version) .. "). Scrivi /bistrot oppure clicca l'icona sulla minimappa.")
     if not BiStrotData then msg("|cffe06060Data.lua non caricato|r: riscarica lo zip dal sito.") end
