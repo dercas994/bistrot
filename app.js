@@ -1,4 +1,4 @@
-import { instanceOf, RAID_RE, wingMerges } from "./supabase/functions/bistrot/wings.js?v=51";
+import { instanceOf, RAID_RE, wingMerges } from "./supabase/functions/bistrot/wings.js?v=52";
 // BiStrot - logica del sito.
 // Legge il personaggio (Battle.net, tramite la Edge Function) e la lista BiS
 // (Wowhead, già salvata nel database) e costruisce il piano per completarla.
@@ -162,6 +162,12 @@ function bisIsTwoHand(set) {
 const LOW_SET = /pre.?(raid|bis)|budget|low|effort|realistic|approachable|cheap/i;
 function betterSetOf(itemId, key, curSet) {
   if (!LOW_SET.test(curSet?.name || "")) return null;
+  if (state.bis?.upgrades?.[key]?.includes(itemId)) {
+    // nome della lista, se è di questa guida; altrimenti una lista superiore di un'altra specializzazione
+    const own = (state.bis.sets || []).find((s) => s !== curSet && !LOW_SET.test(s.name) && s.rows.some((r) =>
+      slotKey(r.slot) === key && (r.alts?.length ? r.alts : [r.entity?.id]).includes(itemId)));
+    return own ? own.name : "lista superiore";
+  }
   for (const s of state.bis?.sets || []) {
     if (s === curSet || LOW_SET.test(s.name)) continue;
     for (const r of s.rows) {

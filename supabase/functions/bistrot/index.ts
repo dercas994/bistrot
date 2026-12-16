@@ -89,6 +89,20 @@ async function getBis(path: string) {
   if (spellIds.length) {
     for (const sp of await sql`select id, data from bistrot.spells where id = any(${spellIds})`) spells[sp.id] = sp.data;
   }
+  // pezzi delle liste superiori (Phase 1, Raid BiS...) di tutte le specializzazioni della classe, per slot:
+  // chi li indossa "ha di meglio" della lista pre-raid (anche con un'altra variante del tier)
+  const upgrades: Record<string, number[]> = {};
+  const cls = path.split("/")[0];
+  for (const o of await sql`select data from bistrot.guides where class = ${cls}`) {
+    for (const st of o.data.sets || []) {
+      if (LOW_SET.test(st.name)) continue;
+      for (const r of st.rows) {
+        const k = slotKeyOf(r.slot);
+        if (!k) continue;
+        for (const id of (r.alts?.length ? r.alts : [r.entity?.id])) if (id && !(upgrades[k] ||= []).includes(id)) upgrades[k].push(id);
+      }
+    }
+  }
   // nomi delle zone (per i drop letti dalle pagine degli oggetti, che danno solo l'ID della zona)
   const zids = [...new Set(Object.values(items).flatMap((it: any) => (it.droppedBy || []).map((d: any) => d.zone)).filter(Boolean).map(String))];
   const zoneNames: Record<string, string> = {};
@@ -106,7 +120,7 @@ async function getBis(path: string) {
   const changes = await sql`
     select id, set_name as set, slot, kind, from_item as "from", to_item as "to", at
     from bistrot.guide_changes where path = ${path} and at > now() - interval '30 days' order by at desc, id limit 60`;
-  return { ...describe(path), ...g.data, savedAt: g.updated_at, quests, items, consumables, talentBuilds, talentTrees, changes, statPriority, zoneNames, spells };
+  return { ...describe(path), ...g.data, savedAt: g.updated_at, quests, items, consumables, talentBuilds, talentTrees, changes, statPriority, zoneNames, spells, upgrades };
 }
 
 // ---------- caricamento dal browser ----------

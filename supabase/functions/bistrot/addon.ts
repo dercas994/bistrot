@@ -333,10 +333,19 @@ export async function buildAddonData(sql: any) {
     for (const x of consumables) if (x.name && !names[x.ids[0]]) names[x.ids[0]] = x.name;
     specs.push({ path: g.path, class: g.class, spec: g.spec, variant: g.variant || undefined, sets, rank, consumables, consFrom, npcs });
   }
+  // pezzi delle liste superiori per classe e slot (varianti del tier comprese)
+  const upgrades: Record<string, Record<string, number[]>> = {};
+  for (const sp of specs) for (const st of sp.sets) {
+    if (st.pre || /budget|low|effort|realistic|approachable|cheap/i.test(st.name)) continue;
+    for (const r of st.rows) {
+      const m = ((upgrades[sp.class] ||= {})[r.slot] ||= []);
+      for (const id of [r.id, ...(r.alts || [])]) if (!m.includes(id)) m.push(id);
+    }
+  }
   const d = new Date(newest || Date.now());
   const pad = (n: number) => String(n).padStart(2, "0");
   const version = `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}`;
   const text = `-- BiStrot: dati generati automaticamente da https://dercas994.github.io/bistrot/ (non modificare a mano)\n` +
-    `BiStrotData = ${lua({ version: +version, generated: d.toISOString(), specs, names, quests: questNames, npcNames })}\n`;
+    `BiStrotData = ${lua({ version: +version, generated: d.toISOString(), specs, names, quests: questNames, npcNames, upgrades })}\n`;
   return { version: +version, text };
 }

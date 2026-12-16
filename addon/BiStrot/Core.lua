@@ -199,8 +199,19 @@ local function analyse(spec, set)
         end
         if better then break end
       end
-      if better then status = "ok" end
     end
+    -- varianti del tier e liste superiori delle altre specializzazioni della classe
+    if (status == "missing" or status == "close") and current and isLowSet(set.name) and not better then
+      local up = DATA.upgrades and DATA.upgrades[spec.class] and DATA.upgrades[spec.class][row.slot]
+      if up then for _, id in ipairs(up) do if id == current then better = "lista superiore" end end end
+      -- livello dell'oggetto: quello che indossi è più alto del pezzo pre-raid
+      if not better then
+        local cur = select(4, GetItemInfo(current))
+        local want = select(4, GetItemInfo(row.id))
+        if cur and want and cur > want then better = "livello " .. cur .. " contro " .. want end
+      end
+    end
+    if better and (status == "missing" or status == "close") then status = "ok" end
     out[#out + 1] = { row = row, status = status, current = current, better = better }
   end
   return out
