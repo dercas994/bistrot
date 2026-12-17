@@ -1,4 +1,4 @@
-import { instanceOf, RAID_RE, wingMerges } from "./supabase/functions/bistrot/wings.js?v=52";
+import { instanceOf, RAID_RE, wingMerges } from "./supabase/functions/bistrot/wings.js?v=53";
 // BiStrot - logica del sito.
 // Legge il personaggio (Battle.net, tramite la Edge Function) e la lista BiS
 // (Wowhead, già salvata nel database) e costruisce il piano per completarla.
@@ -101,6 +101,34 @@ async function resolveCurrencies() {
       l.innerHTML = `${img}${esc(c.name)}`;
     }
   }
+}
+
+// Pezzi senza nome/icona nei dati della guida (es. quelli dei pianificatori Wowhead):
+// li chiede alle tooltip di Wowhead Forever e li ricorda nel browser.
+const ITEM_KEY = "bistrot:items";
+const itemCache = (() => { try { return JSON.parse(localStorage.getItem(ITEM_KEY) || "{}"); } catch (_) { return {}; } })();
+async function fillMissingItems() {
+  const E = (state.bis.entities ||= {});
+  const items = (E.item ||= {});
+  const ids = new Set();
+  for (const s of state.bis.sets || []) for (const r of s.rows) if (r.entity?.t === "item") ids.add(r.entity.id);
+  const missing = [...ids].filter((id) => !items[id]?.name || !items[id]?.icon);
+  let changed = 0;
+  const todo = [];
+  for (const id of missing) {
+    if (itemCache[id]) { items[id] = { ...(items[id] || {}), ...itemCache[id] }; changed++; } else todo.push(id);
+  }
+  for (const id of todo.slice(0, 80)) {
+    try {
+      const j = await fetch(`https://nether.wowhead.com/forever/tooltip/item/${id}`).then((r) => r.json());
+      if (!j?.name) continue;
+      itemCache[id] = { name: j.name, icon: j.icon, quality: j.quality };
+      items[id] = { ...(items[id] || {}), ...itemCache[id] };
+      changed++;
+    } catch (_) { /* tooltip non disponibile */ }
+  }
+  if (todo.length) { try { localStorage.setItem(ITEM_KEY, JSON.stringify(itemCache)); } catch (_) { /* pieno */ } }
+  return changed;
 }
 
 // ---------------- slot ----------------
@@ -319,6 +347,7 @@ function nowText(r) {
   }
   if (!r.current.length) return `<span class="muted">Slot vuoto</span>`;
   if (r.better) return `<span class="chip green">hai di meglio</span> ${cur} <span class="muted">(${esc(r.better)})</span>`;
+  if (r.status === "ok") return `<span class="chip green">ce l'hai</span>`;
   const rank = r.currentRank ? ` <span class="chip amber">già ${esc(r.currentRank)}</span>` : "";
   return `<span class="muted">Al posto di</span> ${cur}${rank}`;
 }
@@ -702,6 +731,8 @@ async function loadGuide(path, setName, keep = false) {
   renderPickers(path, state.bis.sets[idx >= 0 ? idx : autoSet(state.bis.sets)].name);
   status("");
   render();
+  // nomi e icone mancanti: arrivano dopo, poi si ridisegna
+  fillMissingItems().then((n) => { if (n) render(); }).catch(() => {});
 }
 
 // ---------------- personaggio ----------------
