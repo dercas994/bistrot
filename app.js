@@ -1,4 +1,4 @@
-import { instanceOf, RAID_RE, wingMerges } from "./supabase/functions/bistrot/wings.js?v=53";
+import { instanceOf, RAID_RE, wingMerges } from "./supabase/functions/bistrot/wings.js?v=54";
 // BiStrot - logica del sito.
 // Legge il personaggio (Battle.net, tramite la Edge Function) e la lista BiS
 // (Wowhead, già salvata nel database) e costruisce il piano per completarla.
@@ -1647,6 +1647,22 @@ function resolveSources(row) {
     const v = it.soldBy[0];
     addEnt("npc", v.id, v.name);
     sources.push({ kind: "vendor", tokens: [{ t: "npc", id: v.id }] });
+  }
+  // dentro un pacchetto: la fonte è quella del pacchetto (quest o venditore)
+  if (!sources.length && it.containedIn?.length) {
+    const b = it.containedIn[0];
+    addEnt("item", b.id, b.name);
+    const box = state.bis.items?.[b.id];
+    if (box?.rewardFrom?.length) {
+      const q = pickSide(box.rewardFrom);
+      addEnt("quest", q.id, q.name);
+      sources.push({ kind: "quest", tokens: [{ t: "quest", id: q.id }, { t: "text", v: "· nel pacchetto" }, { t: "item", id: b.id }] });
+    } else if (box?.soldBy?.length) {
+      addEnt("npc", box.soldBy[0].id, box.soldBy[0].name);
+      sources.push({ kind: "vendor", tokens: [{ t: "npc", id: box.soldBy[0].id }, { t: "text", v: "· nel pacchetto" }, { t: "item", id: b.id }] });
+    } else {
+      sources.push({ kind: "other", tokens: [{ t: "text", v: "Dentro" }, { t: "item", id: b.id }] });
+    }
   }
   return sources.length ? { ...row, sources, resolved: true } : row;
 }

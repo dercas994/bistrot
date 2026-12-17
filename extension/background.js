@@ -87,6 +87,7 @@ function pageStart(token, api) {
       // oggetti-fonte (casse, token): da quali quest arrivano (solo se mancanti o vecchi)
       // al massimo 40 oggetti per aggiornamento, per non far scattare la verifica anti-bot di Wowhead
       const spells = new Set();
+      const reqItems = new Set(); // pacchetti e token: da dove si prendono
       const first = await stale("item", prio);
       const itemList = [...first, ...(await stale("item", items)).filter((id) => !first.includes(id))].slice(0, Math.max(40, Math.min(first.length, 60)));
       p.total += itemList.length;
@@ -94,7 +95,7 @@ function pageStart(token, api) {
         p.step = `Oggetto ${id} (fonte e probabilità di drop)`;
         const html = await fetch(`${WH}/item=${id}`).then((r) => r.text());
         const j = await send(`${api}?action=upload-item&id=${id}`, html);
-        if (j.error) p.log.push(`oggetto ${id}: ${j.error}`); else { (j.quests || []).forEach((q) => quests.add(q)); (j.spells || []).forEach((sp) => spells.add(sp)); }
+        if (j.error) p.log.push(`oggetto ${id}: ${j.error}`); else { (j.quests || []).forEach((q) => quests.add(q)); (j.spells || []).forEach((sp) => spells.add(sp)); (j.boxes || []).forEach((b) => reqItems.add(b)); }
         p.current++;
         await pause(900);
       }
@@ -110,7 +111,6 @@ function pageStart(token, api) {
         await pause(900);
       }
       const questList = await stale("quest", quests);
-      const reqItems = new Set();
       p.total += questList.length;
       for (const id of questList) {
         p.step = `Catena quest ${id}`;

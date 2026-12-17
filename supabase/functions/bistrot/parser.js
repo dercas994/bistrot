@@ -603,6 +603,30 @@ export function parseItemPage(html, id) {
     } catch { /* formato inatteso */ }
     if (crafted.length) break;
   }
+  let srcCodes = [];
+  // "sourcemore" dell'oggetto stesso (nei dati Gatherer "ID":{...}): venditore (t=1), pacchetto (t=3), quest (t=5)
+  const own = (() => {
+    const at = html.indexOf(`"${id}":{`);
+    if (at < 0) return [];
+    let seg = html.slice(at, at + 6000);
+    const next = seg.slice(10).search(/\},"\d+":\{/);
+    if (next > 0) seg = seg.slice(0, next + 12);
+    const m = seg.match(/"sourcemore":(\[[^\]]*\])/);
+    const sc = seg.match(/"source":\[([\d,]*)\]/);
+    srcCodes = sc ? sc[1].split(",").map(Number) : [];
+    try { return m ? JSON.parse(m[1]) : []; } catch { return []; }
+  })();
+  // codici Wowhead: 2 = drop, 5 = venditore
+  for (const x of own) {
+    if (x.t === 1 && x.ti) {
+      if (srcCodes.includes(2) && !srcCodes.includes(5)) {
+        if (!droppedBy.some((d) => d.id === x.ti)) droppedBy.push({ id: x.ti, name: decode(x.n || ""), zone: x.z || null, boss: 1, pct: null });
+      } else if (!soldBy.some((v) => v.id === x.ti)) soldBy.push({ id: x.ti, name: decode(x.n || ""), zone: x.z || null });
+    }
+    if (x.t === 3 && x.ti && !containedIn.some((v) => v.id === x.ti)) containedIn.push({ id: x.ti, name: decode(x.n || ""), quality: x.q ?? null });
+    if (x.t === 5 && x.ti && !rewardFrom.some((v) => v.id === x.ti)) rewardFrom.push({ id: x.ti, name: decode(x.n || ""), side: x.c2 || 3 });
+    if (x.t === 6 && x.ti && !crafted.some((c) => c.spell === x.ti)) crafted.push({ spell: x.ti, name: decode(x.n || ""), skill: x.s ?? null });
+  }
   return { id, name, rewardFrom, soldBy, containedIn, droppedBy, dropPct, crafted };
 }
 

@@ -78,6 +78,13 @@ async function getBis(path: string) {
   if (ids.length) {
     for (const q of await sql`select id, data from bistrot.quests where id = any(${ids})`) quests[q.id] = q.data;
   }
+  // pacchetti che contengono un pezzo (es. "Unstoppable Boots, Legs, and Shoulders Set"): da dove si prendono
+  const boxIds = [...new Set(Object.values(items).flatMap((it: any) => (it.containedIn || []).map((b: any) => b.id)))].filter((id) => !items[id]);
+  if (boxIds.length) {
+    for (const it of await sql`select id, data from bistrot.items where id = any(${boxIds})`) items[it.id] = it.data;
+    const bq = Object.values(items).flatMap((it: any) => (it.rewardFrom || []).map((q: any) => q.id)).filter((q) => !quests[q]);
+    if (bq.length) for (const q of await sql`select id, data from bistrot.quests where id = any(${bq})`) quests[q.id] = q.data;
+  }
   // oggetti richiesti dalle quest (es. il token del tier): da chi cadono
   const req = [...new Set(Object.values(quests).flatMap((q: any) => (q.requires || []).map((r: any) => r.id)))].filter((id) => !items[id]);
   if (req.length) {
@@ -168,7 +175,7 @@ async function uploadItem(id: number, html: string) {
   await sql`
     insert into bistrot.items (id, data, updated_at) values (${id}, ${sql.json(it)}, now())
     on conflict (id) do update set data = excluded.data, updated_at = now()`;
-  return { id, name: it.name, quests: it.rewardFrom.map((q: any) => q.id), spells: (it.crafted || []).map((c: any) => c.spell) };
+  return { id, name: it.name, quests: it.rewardFrom.map((q: any) => q.id), spells: (it.crafted || []).map((c: any) => c.spell), boxes: (it.containedIn || []).map((b: any) => b.id) };
 }
 
 async function uploadSpell(id: number, html: string) {

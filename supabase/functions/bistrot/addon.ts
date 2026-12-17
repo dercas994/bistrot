@@ -257,6 +257,13 @@ export async function buildAddonData(sql: any) {
       return { k: "drop", n: zn || boss.name, b: boss.name };
     }
     if (it?.soldBy?.length) return { k: "vendor", n: it.soldBy[0].name };
+    const bx = it?.containedIn?.[0];
+    if (bx) {
+      const box = items.get(bx.id);
+      if (box?.rewardFrom?.length) return questSrc(box.rewardFrom[0].id);
+      if (box?.soldBy?.length) return { k: "vendor", n: box.soldBy[0].name };
+      return { k: "other", n: bx.name || "Pacchetto" };
+    }
     return { k: "other", n: "Da verificare" };
   };
 
