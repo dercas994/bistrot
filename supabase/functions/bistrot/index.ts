@@ -469,11 +469,31 @@ async function getGuildPlan(region: string, slug: string) {
 
   const dropPct = new Map<number, number>();
   for (const r of await sql`select id, (data->>'dropPct')::float as p from bistrot.items where data ? 'dropPct'`) dropPct.set(r.id, r.p);
+  // pezzi senza fonte nella guida: drop letti dalla pagina dell'oggetto su Wowhead
+  const unk = [...new Set(Object.values(data).flatMap((gd: any) => unknownItemsOf(gd)))];
+  const itemDrop = new Map<number, any>();
+  const extraNpc: Record<string, string> = {}, extraZone: Record<string, string> = {};
+  if (unk.length) {
+    for (const it of await sql`select id, data->'droppedBy' as d from bistrot.items where id = any(${unk})`) {
+      const b = (it.d || []).find((x: any) => x.boss && x.zone) || (it.d || []).find((x: any) => x.zone);
+      if (b) { itemDrop.set(it.id, b); extraNpc[b.id] = b.name; }
+    }
+    const zids = [...new Set([...itemDrop.values()].map((b) => String(b.zone)))];
+    if (zids.length) for (const z of await sql`select distinct on (e.key) e.key, e.value->>'name' as name from bistrot.guides, jsonb_each(data->'entities'->'zone') e where e.key = any(${zids})`) extraZone[z.key] = z.name;
+  }
+  const dropRowOf = (r: any) => {
+    const k = r.sources?.[0]?.kind;
+    if (k && k !== "unknown" && k !== "other") return null;
+    const b = r.entity?.t === "item" ? itemDrop.get(r.entity.id) : null;
+    if (!b || !extraZone[b.zone]) return null;
+    return { ...r, sources: [{ kind: "drop", tokens: [{ t: "npc", id: b.id }, { t: "zone", id: b.zone }] }] };
+  };
   const zones = new Map<string, any>();
   const people: any[] = [];
   const addToZone = (gd: any, m: any, row: any, extra: any) => {
     const toks = row.sources.flatMap((x: any) => x.tokens);
-    const inst = instanceOf(toks, { zone: (id: number) => gd.entities?.zone?.[id]?.name, npc: (id: number) => gd.entities?.npc?.[id]?.name });
+    const npcName = (id: number) => gd.entities?.npc?.[id]?.name || extraNpc[id];
+    const inst = instanceOf(toks, { zone: (id: number) => gd.entities?.zone?.[id]?.name || extraZone[id], npc: npcName });
     if (!inst) return;
     const npc = toks.find((t: any) => t.t === "npc");
     const e = gd.entities?.item?.[row.entity.id] || {};
@@ -483,7 +503,7 @@ async function getGuildPlan(region: string, slug: string) {
     if (extra.optional) z.optional++; else z.pieces++;
     (z.members[m.slug] ||= { name: m.name, cls: m.cls, items: [] }).items.push({
       id: row.entity.id, name: e.name || "", icon: e.icon || null, quality: e.quality ?? null, slot: row.slot,
-      boss: npc ? (gd.entities?.npc?.[npc.id]?.name || null) : null, bossId: npc?.id ?? null, anyWing: !inst.wing, ...extra,
+      boss: npc ? (npcName(npc.id) || null) : null, bossId: npc?.id ?? null, anyWing: !inst.wing, ...extra,
     });
   };
   for (const m of infos) {
@@ -534,7 +554,9 @@ async function getGuildPlan(region: string, slug: string) {
       }
       missing++;
       const src = r.sources?.[0];
-      if (src && src.kind === "drop") addToZone(gd, m, r, {});
+      const dr = dropRowOf(r);
+      if (dr) addToZone(gd, m, dr, {});
+      else if (src && src.kind === "drop") addToZone(gd, m, r, {});
       // pezzo difficile: proponi un'alternativa da dungeon, segnata come opzionale
       if (r.entity?.t === "item" && isHardRow(r, dropPct)) {
         const taken = new Set<number>(set.rows.filter((x: any) => x.entity?.t === "item").map((x: any) => x.entity.id));
